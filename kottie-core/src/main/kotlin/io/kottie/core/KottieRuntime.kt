@@ -16,10 +16,23 @@ import io.kottie.api.permission.PermissionService
 import io.kottie.api.player.PlayerService
 import io.kottie.api.world.WorldService
 import io.kottie.api.inventory.InventoryService
+import io.kottie.api.inventory.MenuService
+import io.kottie.api.scheduler.EntityRegionBridge
 import io.kottie.api.scoreboard.ScoreboardService
 import io.kottie.api.bossbar.BossBarService
 import io.kottie.api.title.TitleService
 import io.kottie.api.plugin.PluginLoader
+import io.kottie.api.proxy.ProxyService
+import io.kottie.api.connection.ConnectionPipeline
+import io.kottie.api.chunk.WorldAccessService
+import io.kottie.api.session.PlayerSessionService
+import io.kottie.api.protocol.ProtocolNegotiator
+import io.kottie.api.protocol.ProtocolRange
+import io.kottie.api.protocol.ProtocolVersion
+import io.kottie.api.protocol.RangeProtocolNegotiator
+import io.kottie.core.connection.DefaultConnectionPipeline
+import io.kottie.core.session.DefaultPlayerSessionService
+import io.kottie.core.chunk.InMemoryWorldAccessService
 import io.kottie.api.scheduler.RegionScheduler
 import io.kottie.api.scheduler.ServerScheduler
 import io.kottie.api.service.ServiceRegistry
@@ -29,10 +42,12 @@ import io.kottie.core.permission.DefaultPermissionService
 import io.kottie.core.player.InMemoryPlayerService
 import io.kottie.core.world.InMemoryWorldService
 import io.kottie.core.inventory.InMemoryInventoryService
+import io.kottie.core.inventory.DefaultMenuService
 import io.kottie.core.scoreboard.InMemoryScoreboardService
 import io.kottie.core.bossbar.InMemoryBossBarService
 import io.kottie.core.title.RecordingTitleService
 import io.kottie.core.plugin.DefaultPluginLoader
+import io.kottie.core.proxy.InMemoryProxyService
 import io.kottie.core.scheduler.FallbackRegionScheduler
 import io.kottie.core.scheduler.InMemoryServerScheduler
 import io.kottie.core.service.DefaultServiceRegistry
@@ -101,10 +116,24 @@ class KottieRuntime(
     override val players: PlayerService = InMemoryPlayerService()
     override val worlds: WorldService = InMemoryWorldService()
     override val inventories: InventoryService = InMemoryInventoryService()
+    override val menus: MenuService = DefaultMenuService()
+    override val entityRegions: EntityRegionBridge get() = regionScheduler
     override val scoreboards: ScoreboardService = InMemoryScoreboardService()
     override val bossBars: BossBarService = InMemoryBossBarService()
     override val titles: TitleService = RecordingTitleService()
     override val plugins: PluginLoader = DefaultPluginLoader()
+    override val proxy: ProxyService = InMemoryProxyService()
+    override val connections: ConnectionPipeline = DefaultConnectionPipeline()
+    override val sessions: PlayerSessionService = DefaultPlayerSessionService()
+    override val worldAccess: WorldAccessService = InMemoryWorldAccessService()
+    override val protocolNegotiator: ProtocolNegotiator = RangeProtocolNegotiator(
+        ProtocolRange(ProtocolVersion(765, "1.20.4"), ProtocolVersion(767, "1.21")),
+        io.kottie.api.protocol.ProtocolNegotiationPolicy(
+            mode = io.kottie.api.protocol.ProtocolCompatibilityMode.ACCEPT_RANGE
+        )
+    )
+    override val capabilities: io.kottie.api.service.CapabilityRegistry =
+        io.kottie.core.service.DefaultCapabilityRegistry.forTestMode()
 
     override val lifecycle: PluginLifecycle get() = this
 

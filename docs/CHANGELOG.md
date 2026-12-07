@@ -60,3 +60,86 @@
 - ScoreboardService / BossBarService / TitleService
 - PluginLoader / DefaultPluginLoader (dependency-ordered lifecycle)
 - In-memory / recording implementations on KottieRuntime
+
+## 2.6.1
+
+### Fixed
+- JVM target consistency on JDK 21 CI (Java + Kotlin both release/target 17)
+- Gradle CI stability (no parallel, limited workers, in-process Kotlin, no toolchain provision)
+- CI uploads test reports on failure
+
+## 2.7.0
+
+### Added
+- Adventure-style TextComponent API (no Adventure dependency)
+- PluginLoader.discover, parseDescriptor, factories, loadBefore, failureReason
+- HostBridgeBundle / ComponentMessenger
+- PaperHostBridge production wiring helper
+
+## 2.8.0
+
+### Added
+- MenuService / Menu / MenuClickContext (inventory UI)
+- EntityRegionBridge + RegionScheduler entity APIs
+- DefaultMenuService, enhanced FallbackRegionScheduler
+- Kottie.menus and Kottie.entityRegions
+
+### Breaking
+- None
+
+## 2.8.1
+
+### Added
+- PluginLoader.loadFromDirectory / loadFromPath / readDescriptorFrom / reload
+- LoadedPlugin.sourcePath
+- DefaultPluginLoader jar URLClassLoader + dataFolderRoot
+- Built-in main-class instance factory
+
+## 2.8.2
+
+### Added
+- ProxyService / ProxyPlayerSnapshot / RegisteredServerSnapshot / TransferResult
+- InMemoryProxyService, VelocityHostBridge
+- Kottie.proxy
+
+### Changed
+- PluginChannelPacketBridge moved to kottie-packets (Paper typealiases retained)
+
+## 2.8.3
+
+### Added
+- Server / ServerBootstrap / ServerBootstrapConfig / TickService
+- ServerEngine SPI, StandaloneServerEngine
+- DefaultServerBootstrap, DefaultServer, EngineServerAdapter
+- docs/server-software.md — building server software on Kottie
+
+## 2.8.4
+
+### Added
+- Protocol negotiation SPI
+- Connection pipeline SPI
+- PlayerSession / PlayerSessionService
+- ChunkService / WorldAccess
+- Command map parity (parse, tabComplete, knownCommands, UNKNOWN)
+
+### Changed
+- CommandResult.UNKNOWN for missing commands
+
+## 2.8.5
+
+### Fixed
+- Protocol negotiation unreachable SWITCH branch; explicit policies
+- Connection pipeline silently swallowing handler exceptions
+
+### Added
+- ProtocolCompatibilityMode / ProtocolNegotiationPolicy
+- PipelineFailure / PipelineOutcome / fireDetailed
+- KottieYamlDescriptorParser (block lists)
+- CapabilityRegistry on Kottie
+- PluginResourceRegistry API
+- Hard-dependency enable checks
+
+### Deferred
+- Lettuce Redis production transport
+- Full runtime service builder
+- Live Paper player/world provider auto-wiring

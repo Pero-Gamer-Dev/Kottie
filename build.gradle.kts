@@ -4,7 +4,7 @@ plugins {
 
 allprojects {
     group = "io.kottie"
-    version = "2.6.0"
+    version = "2.8.5"
 
     repositories {
         mavenCentral()
@@ -23,16 +23,15 @@ subprojects {
     apply(plugin = "org.jetbrains.kotlin.jvm")
     apply(plugin = "java-library")
 
-    // Keep Java + Kotlin on the SAME bytecode target even when the CI JDK is 21.
-    // Without this, compileJava defaults to the running JDK (21) while Kotlin stays on 17.
+    // Explicit bytecode target 17 on BOTH Java and Kotlin.
+    // Do NOT use jvmToolchain() here: on JDK 21 runners it tries to provision
+    // a second JDK and has caused CI hangs / inconsistent targets.
     configure<JavaPluginExtension> {
-        toolchain {
-            languageVersion.set(JavaLanguageVersion.of(17))
-        }
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> {
-        jvmToolchain(17)
         compilerOptions {
             freeCompilerArgs.add("-Xjvm-default=all")
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -50,6 +49,15 @@ subprojects {
         }
     }
 
+    // Align Kotlin + Java task targets explicitly (fixes JDK 21 CI)
+    tasks.matching { it.name == "compileJava" }.configureEach {
+        (this as? JavaCompile)?.let {
+            it.sourceCompatibility = "17"
+            it.targetCompatibility = "17"
+            it.options.release.set(17)
+        }
+    }
+
     dependencies {
         "implementation"(rootProject.libs.kotlin.stdlib)
         "testImplementation"(rootProject.libs.junit.jupiter)
@@ -58,7 +66,8 @@ subprojects {
 
     tasks.withType<Test> {
         useJUnitPlatform()
-        // Tests run on the toolchain JVM (17), not necessarily the outer JDK 21
+        // Limit forks to reduce CI OOM risk
+        maxParallelForks = 1
     }
 
     if (!isExampleLeaf) {

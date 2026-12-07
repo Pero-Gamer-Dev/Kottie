@@ -1,16 +1,21 @@
-# Migration guide
+# Migration 2.8.4 → 2.8.5
 
-## 2.0.0 → 2.0.1
+## Protocol
 
-- **Patch only** — bump version to `2.0.1`.
-- `ComponentKey` is no longer an inline value class; it is a `data class`.
-  - Equality remains by `id`.
-  - Java: `ManaComponent.KEY` / `@JvmField` still valid.
-  - If you relied on value-class identity quirks, retest equality/map keys (behavior should be clearer).
-- CI workflow and Gradle settings fixes are repo-side only.
+- Prefer `ProtocolNegotiationPolicy` with explicit mode.
+- `SWITCH` only when `allowProtocolSwitch = true`.
 
-## 1.x → 2.0
+## Pipeline
 
-- Prefer `io.kottie.api.*` in plugins.
-- Optional adapters: `kottie-adapter-paper`, `kottie-adapter-velocity`.
-- Install: `./gradlew publishToMavenLocal` then `compileOnly("io.kottie:kottie-api:2.0.1")`.
+- Handler exceptions are no longer swallowed.
+- Use `fireDetailed` for outcomes; `fire` still returns Boolean success.
+
+## Plugins
+
+- YAML `depend:` block lists work.
+- Hard dependencies must be **ENABLED** before dependents can enable.
+- Invalid `main` class names fail validation.
+
+## Capabilities
+
+- Check `kottie.capabilities.isAvailable(...)` before assuming host features.
