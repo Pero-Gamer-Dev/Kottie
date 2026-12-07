@@ -2,15 +2,6 @@ name: Flatten Kottie repository
 
 on:
   workflow_dispatch:
-    inputs:
-      source_directory:
-        description: Source directory relative to the repository root
-        required: true
-        default: .
-      output_directory:
-        description: Output directory relative to the repository root
-        required: true
-        default: flattened
 
 permissions:
   contents: write
@@ -25,109 +16,75 @@ jobs:
         with:
           persist-credentials: true
 
-      - name: Safely flatten repository
+      - name: Move project files into repository root and remove old output
         shell: bash
-        env:
-          SOURCE_DIRECTORY: ${{ inputs.source_directory }}
-          OUTPUT_DIRECTORY: ${{ inputs.output_directory }}
         run: |
           set -euo pipefail
 
           python3 - <<'PY'
           import os
           import shutil
-          from pathlib import Path, PurePosixPath
+          from pathlib import Path
 
           root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          source = (root / "kottie").resolve()
 
-          def safe_relative_path(value, label, allow_dot=False):
-              if not value:
-                  raise SystemExit(f"{label} cannot be empty.")
-              if "\\" in value:
-                  raise SystemExit(f"{label} must use forward slashes: {value}")
+          if not source.is_relative_to(root) or source == root:
+              raise SystemExit("The source must be the kottie/ directory inside the repository.")
+          if not source.is_dir():
+              raise SystemExit("Source directory not found: kottie/")
 
-              path = PurePosixPath(value)
-              if path.is_absolute() or any(
-                  part in ("..", "") for part in path.parts
-              ):
-                  raise SystemExit(
-                      f"{label} must be a relative path without '..': {value}"
-                  )
-              if not allow_dot and value in (".", "./"):
-                  raise SystemExit(f"{label} cannot be the repository root.")
+          # Copy the nested project into the repository root. Preserve the
+          # root .github directory so this workflow remains in place.
+          for current, directories, files in os.walk(source, topdown=True, followlinks=False):
+              current_path = Path(current)
+              relative = current_path.relative_to(source)
+              destination_dir = root / relative
 
-              return path
+              kept_directories = []
+              for name in directories:
+                  item = current_path / name
+                  if item.is_symlink():
+                      raise SystemExit(f"Symlinks are not allowed: {item}")
+                  if relative == Path(".") and name in {".git", ".github"}:
+                      continue
+                  kept_directories.append(name)
+              directories[:] = kept_directories
 
-          source_input = os.environ["SOURCE_DIRECTORY"].strip()
-          output_input = os.environ["OUTPUT_DIRECTORY"].strip()
+              destination_dir.mkdir(parents=True, exist_ok=True)
 
-          source_rel = safe_relative_path(
-              source_input, "source_directory", allow_dot=True
-          )
-          output_rel = safe_relative_path(
-              output_input, "output_directory"
-          )
+              for name in files:
+                  item = current_path / name
+                  if item.is_symlink():
+                      raise SystemExit(f"Symlinks are not allowed: {item}")
+                  shutil.copy2(item, destination_dir / name)
 
-          source_path = (
-              root
-              if str(source_rel) == "."
-              else root.joinpath(*source_rel.parts).resolve()
-          )
-          output_path = root.joinpath(*output_rel.parts).resolve()
+          # Remove the duplicate directory created by the old workflow.
+          old_output = root / "flattened"
+          if old_output.is_symlink() or (old_output.exists() and not old_output.is_dir()):
+              old_output.unlink()
+          elif old_output.is_dir():
+              shutil.rmtree(old_output)
 
-          if not source_path.is_relative_to(root):
-              raise SystemExit("Source directory must be inside the repository.")
-          if not source_path.is_dir():
-              raise SystemExit(f"Source directory not found: {source_input}")
-          if not output_path.is_relative_to(root):
-              raise SystemExit("Output directory must be inside the repository.")
-          if output_path == root:
-              raise SystemExit("Output directory cannot be the repository root.")
-
-          output_path.mkdir(parents=True, exist_ok=True)
-
-          excluded = {
-              ".git",
-              ".github",
-          }
-
-          for item in source_path.iterdir():
-              if item.name in excluded:
-                  continue
-
-              destination = output_path / item.name
-              if item.is_symlink():
-                  raise SystemExit(
-                      f"Symlinks are not allowed in source directories: {item}"
-                  )
-
-              if item.is_dir():
-                  shutil.copytree(
-                      item,
-                      destination,
-                      dirs_exist_ok=True,
-                      symlinks=False,
-                  )
-              else:
-                  shutil.copy2(item, destination)
+          # Remove the original nested project after the copy completes.
+          shutil.rmtree(source)
+          print("Copied kottie/ into the repository root and removed kottie/ and flattened/.")
           PY
 
-      - name: Commit and push flattened files
+      - name: Commit and push
         shell: bash
-        env:
-          OUTPUT_DIRECTORY: ${{ inputs.output_directory }}
         run: |
           set -euo pipefail
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add -A -- "$OUTPUT_DIRECTORY"
+          git add -A
 
           if git diff --cached --quiet; then
-            echo "No flattened-file changes to commit."
+            echo "No changes to commit."
             exit 0
           fi
 
-          git commit -m "Flatten Kottie repository"
+          git commit -m "Move Kottie project files to repository root"
           git push origin "HEAD:${GITHUB_REF_NAME}"
