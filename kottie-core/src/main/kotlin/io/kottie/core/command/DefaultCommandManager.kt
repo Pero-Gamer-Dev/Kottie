@@ -89,9 +89,11 @@ class DefaultCommandManager(
         val reg = byName[ctx.label.lowercase()] ?: return CommandResult.UNKNOWN
         val perm = reg.meta.permission
         if (perm != null && permissions != null) {
-            val allowed = when {
-                ctx.senderId != null -> permissions.has(ctx.senderId, perm)
-                else -> permissions.has(ctx.senderName, perm)
+            val senderId = ctx.senderId
+            val allowed = if (senderId != null) {
+                permissions.has(senderId, perm)
+            } else {
+                permissions.has(ctx.senderName, perm)
             }
             if (!allowed) return CommandResult.NO_PERMISSION
         }

@@ -181,3 +181,8 @@
 - VelocityPresenceTracker (idempotent presence, reconcile, stale expire)
 - VelocityHostBridge.startRuntimeWithProxy()
 - LoadedPlugin.resources closed on plugin disable
+
+## 2.9.1
+
+### Fixed
+- DefaultCommandManager smart-cast on cross-module CommandContext.senderId
