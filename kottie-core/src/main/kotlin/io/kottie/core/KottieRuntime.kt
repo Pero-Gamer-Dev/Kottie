@@ -51,6 +51,10 @@ import io.kottie.core.proxy.InMemoryProxyService
 import io.kottie.core.scheduler.FallbackRegionScheduler
 import io.kottie.core.scheduler.InMemoryServerScheduler
 import io.kottie.core.service.DefaultServiceRegistry
+import io.kottie.core.service.DefaultCapabilityRegistry
+import io.kottie.core.runtime.RuntimeServiceOverrides
+import io.kottie.core.runtime.KottieRuntimeBuilder
+import io.kottie.api.service.CapabilityRegistry
 import io.kottie.coroutines.CancellableScope
 import io.kottie.coroutines.createPluginScope
 import io.kottie.ecs.DefaultComponentRegistry
@@ -69,7 +73,8 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class KottieRuntime(
     private val adapter: ServerAdapter? = null,
-    private val diagnosticSink: DiagnosticSink? = null
+    private val diagnosticSink: DiagnosticSink? = null,
+    private val overrides: RuntimeServiceOverrides = RuntimeServiceOverrides()
 ) : Kottie, PluginLifecycle {
 
     private val log = LoggerFactory.getLogger(KottieRuntime::class.java)
@@ -106,34 +111,36 @@ class KottieRuntime(
     override val componentRegistry: ComponentRegistry = DefaultComponentRegistry()
     override val config: ConfigService = DefaultConfigService()
 
-    override val permissions: PermissionService = DefaultPermissionService()
+    override val permissions: PermissionService = overrides.permissions ?: DefaultPermissionService()
     override val commands: CommandManager = DefaultCommandManager(permissions)
-    override val messenger: Messenger = RecordingMessenger()
+    override val messenger: Messenger = overrides.messenger ?: RecordingMessenger()
     override val services: ServiceRegistry = DefaultServiceRegistry()
     private val regionScheduler = FallbackRegionScheduler(scheduler)
-    override val regions: RegionScheduler get() = regionScheduler
+    private val regionOverride: RegionScheduler? = overrides.regions
+    override val regions: RegionScheduler get() = regionOverride ?: regionScheduler
 
-    override val players: PlayerService = InMemoryPlayerService()
-    override val worlds: WorldService = InMemoryWorldService()
-    override val inventories: InventoryService = InMemoryInventoryService()
-    override val menus: MenuService = DefaultMenuService()
-    override val entityRegions: EntityRegionBridge get() = regionScheduler
-    override val scoreboards: ScoreboardService = InMemoryScoreboardService()
-    override val bossBars: BossBarService = InMemoryBossBarService()
-    override val titles: TitleService = RecordingTitleService()
-    override val plugins: PluginLoader = DefaultPluginLoader()
-    override val proxy: ProxyService = InMemoryProxyService()
-    override val connections: ConnectionPipeline = DefaultConnectionPipeline()
-    override val sessions: PlayerSessionService = DefaultPlayerSessionService()
-    override val worldAccess: WorldAccessService = InMemoryWorldAccessService()
-    override val protocolNegotiator: ProtocolNegotiator = RangeProtocolNegotiator(
-        ProtocolRange(ProtocolVersion(765, "1.20.4"), ProtocolVersion(767, "1.21")),
-        io.kottie.api.protocol.ProtocolNegotiationPolicy(
-            mode = io.kottie.api.protocol.ProtocolCompatibilityMode.ACCEPT_RANGE
+    override val players: PlayerService = overrides.players ?: InMemoryPlayerService()
+    override val worlds: WorldService = overrides.worlds ?: InMemoryWorldService()
+    override val inventories: InventoryService = overrides.inventories ?: InMemoryInventoryService()
+    override val menus: MenuService = overrides.menus ?: DefaultMenuService()
+    override val entityRegions: EntityRegionBridge get() = (regions as? EntityRegionBridge) ?: regionScheduler
+    override val scoreboards: ScoreboardService = overrides.scoreboards ?: InMemoryScoreboardService()
+    override val bossBars: BossBarService = overrides.bossBars ?: InMemoryBossBarService()
+    override val titles: TitleService = overrides.titles ?: RecordingTitleService()
+    override val plugins: PluginLoader = overrides.plugins ?: DefaultPluginLoader()
+    override val proxy: ProxyService = overrides.proxy ?: InMemoryProxyService()
+    override val connections: ConnectionPipeline = overrides.connections ?: DefaultConnectionPipeline()
+    override val sessions: PlayerSessionService = overrides.sessions ?: DefaultPlayerSessionService()
+    override val worldAccess: WorldAccessService = overrides.worldAccess ?: InMemoryWorldAccessService()
+    override val protocolNegotiator: ProtocolNegotiator =
+        overrides.protocolNegotiator ?: RangeProtocolNegotiator(
+            ProtocolRange(ProtocolVersion(765, "1.20.4"), ProtocolVersion(767, "1.21")),
+            io.kottie.api.protocol.ProtocolNegotiationPolicy(
+                mode = io.kottie.api.protocol.ProtocolCompatibilityMode.ACCEPT_RANGE
+            )
         )
-    )
-    override val capabilities: io.kottie.api.service.CapabilityRegistry =
-        io.kottie.core.service.DefaultCapabilityRegistry.forTestMode()
+    override val capabilities: CapabilityRegistry =
+        overrides.capabilities ?: DefaultCapabilityRegistry.forTestMode()
 
     override val lifecycle: PluginLifecycle get() = this
 
@@ -233,6 +240,8 @@ class KottieRuntime(
     }
 
     companion object {
+        fun builder(): KottieRuntimeBuilder = KottieRuntimeBuilder()
+
         fun start(
             adapter: ServerAdapter? = null,
             diagnosticSink: DiagnosticSink? = null

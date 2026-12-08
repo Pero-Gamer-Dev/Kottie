@@ -143,3 +143,41 @@
 - Lettuce Redis production transport
 - Full runtime service builder
 - Live Paper player/world provider auto-wiring
+
+## 2.8.6
+
+### Fixed
+- kottie-adapter-paper now depends on kottie-core so PaperHostBridge can resolve KottieRuntime and FallbackRegionScheduler
+
+## 2.8.7
+
+### Added
+- KottieRuntime.builder() / RuntimeMode / RuntimeServiceOverrides
+- Injectable host services without silent fake capability claims
+- DefaultCapabilityRegistry modes: TEST, STANDALONE, PAPER, VELOCITY
+- PluginResourceRegistryImpl
+
+## 2.8.8
+
+### Added
+- LettuceRedisTransport (production Redis Pub/Sub)
+- RedisConfiguration, LettuceWiring.productionTransport
+- PaperPlayerService / HostPlayerView
+
+### Notes
+- Redis delivery remains at-most-once
+- lettuce-core is a dependency of kottie-network
+
+## 2.8.9
+
+### Added
+- PaperWorldService, PaperInventoryService
+- PaperHostServices / PaperHostServicesFactory
+- PaperHostBridge.startRuntime(PaperHostServices)
+
+## 2.9.0
+
+### Added
+- VelocityPresenceTracker (idempotent presence, reconcile, stale expire)
+- VelocityHostBridge.startRuntimeWithProxy()
+- LoadedPlugin.resources closed on plugin disable

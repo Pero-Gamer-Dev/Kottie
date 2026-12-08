@@ -7,6 +7,7 @@ import io.kottie.api.plugin.PluginInstanceFactory
 import io.kottie.api.plugin.PluginLoadReport
 import io.kottie.api.plugin.PluginLoader
 import io.kottie.api.plugin.PluginState
+import io.kottie.api.plugin.PluginResourceRegistry
 import io.kottie.core.plugin.descriptor.KottiePropertiesDescriptorParser
 import io.kottie.core.plugin.descriptor.KottieYamlDescriptorParser
 import io.kottie.core.plugin.descriptor.PluginDescriptorParser
@@ -37,6 +38,7 @@ class DefaultPluginLoader(
         override var dataFolder: Path? = null,
         override var failureReason: String? = null,
         override var sourcePath: Path? = null,
+        override val resources: PluginResourceRegistry = PluginResourceRegistryImpl(),
         var classLoader: URLClassLoader? = null
     ) : LoadedPlugin
 
@@ -328,6 +330,15 @@ class DefaultPluginLoader(
         return try {
             val lifecycle = h.instance as? PluginLifecycle
             lifecycle?.onDisable(Duration.ofSeconds(5))
+            val closeErrors = h.resources.closeAll()
+            if (closeErrors.isNotEmpty()) {
+                log.warn(
+                    "Plugin {} resource cleanup: {} error(s): {}",
+                    pluginId,
+                    closeErrors.size,
+                    closeErrors.first().message
+                )
+            }
             h.state = PluginState.DISABLED
             true
         } catch (t: Throwable) {

@@ -1,37 +1,36 @@
-# Redis-shaped network (2.1)
+# Redis network (2.8.8)
 
 ## Stack
 
 ```
 RedisNetworkBridge
-  → ReconnectableRedisTransport   (optional)
-    → NamespacedRedisTransport    (optional)
-      → RedisTransport            (InMemory / Lettuce host impl)
+  → ReconnectableRedisTransport
+    → NamespacedRedisTransport
+      → LettuceRedisTransport   (production)
+      → InMemoryRedisTransport  (tests)
 ```
 
-## 2.1 additions
-
-### NamespacedRedisTransport
-
-Prefixes channels: `NamespacedRedisTransport(inner, "prod")` publishes to `prod:chat` when you use logical channel `chat`.
-
-### ReconnectableRedisTransport
-
-- Exponential backoff reconnect
-- Re-binds subscriptions after reconnect
-- Call `notifyDisconnected()` from your client connection listener
-
-### Lettuce
-
-Kottie does **not** bundle Lettuce. See `LettuceWiring.kt` for a host-side sketch. Use:
+## Lettuce
 
 ```kotlin
-val transport = ReconnectableRedisTransport(
-    NamespacedRedisTransport(yourLettuceTransport, "prod"),
-    scope
+val transport = LettuceWiring.productionTransport(
+  uri = "redis://localhost:6379/0",
+  namespace = "prod",
+  scope = runtime.scope
 )
 ```
 
-## Policies (unchanged)
+### Guarantees
 
-Idempotency + `OutagePolicy` still apply at `RedisNetworkBridge` / `NetworkMessage` layer.
+- Pub/Sub is **at-most-once**, non-durable
+- Reconnect is single-flight via `ReconnectableRedisTransport`
+- Subscriptions rebind after reconnect
+- Credentials redacted in logs (`LettuceRedisTransport.redactUri`)
+
+### Not provided
+
+- Exactly-once delivery
+- Persistent queues
+- TLS helper beyond what is in the Redis URI
+
+`kottie-network` depends on `lettuce-core`. Apps that only need in-memory transport still pull Lettuce transitively unless you shade/exclude.

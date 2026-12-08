@@ -37,6 +37,8 @@ interface LoadedPlugin {
     val failureReason: String?
     /** Jar or class root this plugin was loaded from, if any. */
     val sourcePath: Path?
+    /** Plugin-owned resources closed on disable. */
+    val resources: PluginResourceRegistry
 }
 
 /**

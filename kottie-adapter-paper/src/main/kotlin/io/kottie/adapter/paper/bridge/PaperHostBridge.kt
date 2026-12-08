@@ -15,6 +15,9 @@ import io.kottie.api.scheduler.ServerScheduler
 import io.kottie.api.text.TextComponent
 import io.kottie.api.world.WorldService
 import io.kottie.core.KottieRuntime
+import io.kottie.core.runtime.KottieRuntimeBuilder
+import io.kottie.core.runtime.RuntimeMode
+import io.kottie.adapter.paper.PaperHostServices
 import io.kottie.core.scheduler.FallbackRegionScheduler
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -46,6 +49,18 @@ class PaperHostBridge private constructor(
     val bundle: HostBridgeBundle
 ) {
     fun startRuntime(): KottieRuntime = KottieRuntime.start(adapter)
+
+    /**
+     * Start with host-backed players/worlds/inventories injected (capabilities marked AVAILABLE).
+     */
+    fun startRuntime(hostServices: PaperHostServices): KottieRuntime =
+        KottieRuntimeBuilder()
+            .adapter(adapter)
+            .mode(RuntimeMode.PAPER)
+            .service(hostServices.players)
+            .service(hostServices.worlds)
+            .service(hostServices.inventories)
+            .start()
 
     companion object {
         fun create(

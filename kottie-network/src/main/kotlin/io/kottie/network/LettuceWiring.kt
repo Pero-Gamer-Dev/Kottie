@@ -1,33 +1,30 @@
 package io.kottie.network
 
+import kotlinx.coroutines.CoroutineScope
+
 /**
- * Host-side wiring notes for Lettuce (not a compile dependency of Kottie).
+ * Preferred production stack:
  *
  * ```kotlin
- * // In your server/proxy plugin (compileOnly/implementation io.lettuce:lettuce-core)
- * class LettuceRedisTransport(
- *     private val client: io.lettuce.core.RedisClient,
- *     private val uri: String
- * ) : RedisTransport {
- *     private var conn: io.lettuce.core.pubsub.StatefulRedisPubSubConnection<String, ByteArray>? = null
- *     // map ByteArray codecs via RedisCodec.of(...)
- *     override val isConnected get() = conn?.isOpen == true
- *     override suspend fun connect() { /* client.connectPubSub(codec, redisURI) */ }
- *     override suspend fun disconnect() { conn?.close() }
- *     override suspend fun publish(channel: String, payload: ByteArray) {
- *         conn!!.async().publish(channel, payload)
- *     }
- *     override fun subscribe(channel: String, handler: (ByteArray) -> Unit): AutoCloseable {
- *         // addListener + async().subscribe(channel)
- *         return AutoCloseable { /* unsubscribe */ }
- *     }
- * }
- *
+ * val lettuce = LettuceRedisTransport("redis://localhost:6379/0")
  * val transport = ReconnectableRedisTransport(
- *     NamespacedRedisTransport(LettuceRedisTransport(client, uri), "prod"),
+ *     NamespacedRedisTransport(lettuce, "prod"),
  *     scope
  * )
- * // On Lettuce connection listener: transport.notifyDisconnected()
+ * // connection listener → transport.notifyDisconnected()
  * ```
+ *
+ * Guarantees: Redis Pub/Sub is **at-most-once**, non-durable. Use idempotency keys
+ * at [RedisNetworkBridge] / message layer.
  */
-object LettuceWiringDocs
+object LettuceWiring {
+    fun productionTransport(
+        uri: String,
+        namespace: String,
+        scope: CoroutineScope
+    ): RedisTransport =
+        ReconnectableRedisTransport(
+            NamespacedRedisTransport(LettuceRedisTransport(uri), namespace),
+            scope
+        )
+}

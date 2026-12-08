@@ -1,5 +1,6 @@
 package io.kottie.adapter.velocity.bridge
 
+import io.kottie.adapter.velocity.VelocityPresenceTracker
 import io.kottie.adapter.velocity.VelocityServerAdapter
 import io.kottie.adapter.velocity.VelocityServerScheduler
 import io.kottie.api.messaging.Messenger
@@ -9,46 +10,57 @@ import io.kottie.api.proxy.RegisteredServerSnapshot
 import io.kottie.api.proxy.TransferResult
 import io.kottie.api.scheduler.ServerScheduler
 import io.kottie.core.KottieRuntime
-import io.kottie.core.proxy.InMemoryProxyService
+import io.kottie.core.runtime.KottieRuntimeBuilder
+import io.kottie.core.runtime.RuntimeMode
 import io.kottie.packets.PluginChannelPacketBridge
 import java.util.UUID
 import java.util.concurrent.Executor
 
 /**
  * Production wiring for a Velocity proxy plugin.
- * No Velocity API types in signatures — pass lambdas from the proxy plugin main.
+ * Presence is tracked via [VelocityPresenceTracker] (idempotent + reconcile).
  */
 class VelocityHostBridge private constructor(
     val adapter: VelocityServerAdapter,
     val scheduler: ServerScheduler,
-    val proxy: InMemoryProxyService,
+    val presence: VelocityPresenceTracker,
     val messenger: Messenger,
     val packetBridge: PluginChannelPacketBridge
 ) {
-    val proxyService: ProxyService get() = proxy
+    val proxyService: ProxyService get() = presence.proxyService
 
     fun startRuntime(): KottieRuntime = KottieRuntime.start(adapter)
 
+    fun startRuntimeWithProxy(): KottieRuntime =
+        KottieRuntimeBuilder()
+            .adapter(adapter)
+            .mode(RuntimeMode.VELOCITY)
+            .service(presence.proxyService)
+            .start()
+
     fun onLogin(playerId: UUID, username: String, serverName: String? = null) {
-        proxy.playerConnected(
-            ProxyPlayerSnapshot(
-                uniqueId = playerId,
-                username = username,
-                currentServer = serverName
-            )
-        )
+        presence.onLogin(playerId, username, serverName)
     }
 
     fun onDisconnect(playerId: UUID) {
-        proxy.playerDisconnected(playerId)
+        presence.onDisconnect(playerId)
     }
 
     fun onServerSwitch(playerId: UUID, serverName: String?) {
-        proxy.playerServerChanged(playerId, serverName)
+        presence.onServerSwitch(playerId, serverName)
     }
 
     fun updateServer(snapshot: RegisteredServerSnapshot) {
-        proxy.serverUpdated(snapshot)
+        presence.updateServer(snapshot)
+    }
+
+    fun removeServer(name: String) {
+        presence.removeServer(name)
+    }
+
+    /** Host: pass currently connected players after plugin enable. */
+    fun reconcile(online: Collection<ProxyPlayerSnapshot>) {
+        presence.reconcilePlayers(online)
     }
 
     companion object {
@@ -67,21 +79,21 @@ class VelocityHostBridge private constructor(
                 supportedVersions = supportedVersions,
                 liveProxyDetected = true
             )
-            val proxy = InMemoryProxyService().apply {
-                transferHandler = transfer
-                disconnectHandler = disconnect
-            }
+            val presence = VelocityPresenceTracker()
+            presence.memory.transferHandler = transfer
+            presence.memory.disconnectHandler = disconnect
             val messenger = object : Messenger {
                 override fun send(playerId: UUID, message: String) = sendMessage(playerId, message)
                 override fun broadcast(message: String) {
                     broadcast(message)
-                    proxy.broadcast(message)
+                    presence.memory.broadcast(message)
                 }
                 override fun sendActionBar(playerId: UUID, message: String) =
                     sendMessage(playerId, message)
             }
-            val packetBridge = PluginChannelPacketBridge()
-            return VelocityHostBridge(adapter, scheduler, proxy, messenger, packetBridge)
+            return VelocityHostBridge(
+                adapter, scheduler, presence, messenger, PluginChannelPacketBridge()
+            )
         }
     }
 }

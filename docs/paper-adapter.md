@@ -1,31 +1,37 @@
-# Paper adapter (1.1.0)
+# Paper adapter (2.8.9)
 
-## Goal
+Platform APIs stay out of `kottie-api` / `kottie-core`. The adapter exposes lambda-based host services.
 
-Bridge a Paper/Bukkit server into Kottie without putting NMS types on the public API.
+## Host-backed services
 
-## Supported version set (declared)
+| Class | Capability |
+|-------|------------|
+| `PaperPlayerService` | PLAYERS |
+| `PaperWorldService` | WORLDS |
+| `PaperInventoryService` | INVENTORIES |
 
-`1.20.4`, `1.21`, `1.21.1` — extend `supportedVersions` as you verify.
+## Wiring
 
-## Host plugin wiring
+```kotlin
+val services = PaperHostServicesFactory.create(
+  listOnlinePlayers = { Bukkit.getOnlinePlayers().map { it.toHostView() } },
+  playerById = { id -> Bukkit.getPlayer(id)?.toHostView() },
+  playerByName = { n -> Bukkit.getPlayerExact(n)?.toHostView() },
+  teleport = { id, loc -> /* schedule + teleport */ true },
+  listWorlds = { Bukkit.getWorlds().map { it.toHostView() } },
+  worldByName = { Bukkit.getWorld(it)?.toHostView() },
+  worldByUid = { Bukkit.getWorld(it)?.toHostView() },
+  inventorySnapshot = { id -> Bukkit.getPlayer(id)?.inventory?.toSnapshot() },
+  applyInventory = { id, snap -> /* apply */ true }
+)
 
-1. Create a `PaperServerScheduler` with Bukkit’s main-thread executor.
-2. Build `PaperServerAdapter.forPaperHost(...)`.
-3. Start `KottieRuntime` with that adapter.
-4. `attachEventBridge` and forward Bukkit join/quit into the bridge.
+val bridge = PaperHostBridge.create(
+  mainThreadExecutor = { Bukkit.getScheduler().runTask(plugin, it) },
+  isPrimaryThread = { Bukkit.isPrimaryThread() },
+  sendMessage = { id, msg -> Bukkit.getPlayer(id)?.sendMessage(msg) },
+  hasPermission = { id, p -> Bukkit.getPlayer(id)?.hasPermission(p) == true }
+)
+val runtime = bridge.startRuntime(services)
+```
 
-Pseudo-wiring (host module has Paper on `compileOnly`):
-
-- Main thread: `Bukkit.getScheduler().runTask(plugin, runnable)`
-- Primary check: `Bukkit.isPrimaryThread()`
-- Join: `bridge.onPlayerJoin(player.uniqueId, player.name)`
-- Quit: `bridge.onPlayerQuit(player.uniqueId, player.name)`
-
-## What 1.1 does not do
-
-- Full packet interception against Paper’s Netty pipeline  
-- Automatic registration of Bukkit listeners (host still registers them)  
-- Multi-version NMS abstraction  
-
-Those remain 1.2+ / optional modules.
+Threading: all Bukkit calls must run on the host scheduler / region thread as required by Paper/Folia.
