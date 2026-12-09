@@ -57,7 +57,7 @@ class DefaultConnectionPipeline(
             try {
                 named.handler.handle(ctx)
             } catch (t: Throwable) {
-                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                if (t is VirtualMachineError) throw t
                 val failure = PipelineFailure(
                     handlerName = named.name,
                     connectionId = ctx.connection.sessionId,
@@ -71,7 +71,7 @@ class DefaultConnectionPipeline(
                 val action = try {
                     exceptionHandler.handle(failure)
                 } catch (handlerError: Throwable) {
-                    if (handlerError is VirtualMachineError || handlerError is ThreadDeath) {
+                    if (handlerError is VirtualMachineError) {
                         throw handlerError
                     }
                     log.error("Pipeline exception handler failed", handlerError)

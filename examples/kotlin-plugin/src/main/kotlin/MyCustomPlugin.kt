@@ -118,7 +118,7 @@ class MyCustomPlugin(
         // Hosts bind ExamplePluginConfig via ConfigService before enable.
         runCatching {
             val flow = config.observe(ExamplePluginConfig::class.java)
-            flow?.collect { cfg ->
+            flow.collect { cfg ->
                 println("[example] config reload: welcomeMessage=${cfg.welcomeMessage}, maxMana=${cfg.defaultMaxMana}")
             }
         }

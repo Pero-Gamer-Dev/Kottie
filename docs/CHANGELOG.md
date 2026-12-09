@@ -186,3 +186,10 @@
 
 ### Fixed
 - DefaultCommandManager smart-cast on cross-module CommandContext.senderId
+
+## 2.9.2
+
+### Fixed
+- Cross-module smart cast on CommandContext.senderId (DefaultCommandManager)
+- Deprecated ThreadDeath checks removed from pipeline and resource registry
+- kottie-adapter-paper depends on kottie-core (PaperHostBridge symbols)

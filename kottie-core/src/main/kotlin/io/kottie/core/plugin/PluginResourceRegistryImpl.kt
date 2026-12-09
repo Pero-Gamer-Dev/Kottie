@@ -21,7 +21,7 @@ class PluginResourceRegistryImpl : PluginResourceRegistry {
             try {
                 r.close()
             } catch (t: Throwable) {
-                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                if (t is VirtualMachineError) throw t
                 errors.add(t)
             }
         }

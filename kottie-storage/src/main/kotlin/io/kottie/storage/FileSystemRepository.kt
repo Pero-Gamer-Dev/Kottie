@@ -49,7 +49,7 @@ class FileSystemRepository<V : Any>(
         codec.decode(bytes)
     }
 
-    override suspend fun save(key: String, value: V): Unit = withContext(Dispatchers.IO) {
+    override suspend fun save(key: String, value: V) = withContext(Dispatchers.IO) {
         lockFor(key).withLock {
             val bytes = codec.encode(value)
             if (bytes.size > codec.maxPayloadBytes) {
