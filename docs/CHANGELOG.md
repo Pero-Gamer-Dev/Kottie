@@ -198,3 +198,8 @@
 
 ### Fixed
 - FileSystemRepository.save returns Unit (Files.move Path was leaking through withContext expression body)
+
+## 2.9.4
+
+### Fixed
+- examples/kotlin-plugin: null-safe ConfigService.observe() before collect

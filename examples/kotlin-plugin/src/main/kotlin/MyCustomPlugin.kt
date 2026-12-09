@@ -116,8 +116,10 @@ class MyCustomPlugin(
 
     private suspend fun observeExampleConfig(config: ConfigService) {
         // Hosts bind ExamplePluginConfig via ConfigService before enable.
+        // observe() is null when the type has not been bound yet.
         runCatching {
             val flow = config.observe(ExamplePluginConfig::class.java)
+                ?: return@runCatching
             flow.collect { cfg ->
                 println("[example] config reload: welcomeMessage=${cfg.welcomeMessage}, maxMana=${cfg.defaultMaxMana}")
             }
