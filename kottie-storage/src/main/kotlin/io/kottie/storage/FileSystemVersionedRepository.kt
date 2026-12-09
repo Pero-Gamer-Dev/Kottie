@@ -56,6 +56,7 @@ class FileSystemVersionedRepository<V : Any>(
         val current = findVersioned(key)
         val expected = current?.version ?: 0L
         saveIfVersion(key, value, expected)
+        // VersionedRepository.save is Unit; conflicts are last-write attempt semantics via saveIfVersion
     }
 
     override suspend fun saveIfVersion(key: String, value: V, expectedVersion: Long): Boolean =

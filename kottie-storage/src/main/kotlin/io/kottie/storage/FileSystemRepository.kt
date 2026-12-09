@@ -49,28 +49,31 @@ class FileSystemRepository<V : Any>(
         codec.decode(bytes)
     }
 
-    override suspend fun save(key: String, value: V) = withContext(Dispatchers.IO) {
-        lockFor(key).withLock {
-            val bytes = codec.encode(value)
-            if (bytes.size > codec.maxPayloadBytes) {
-                error("Encoded payload for $key exceeds maxPayloadBytes (${bytes.size})")
+    override suspend fun save(key: String, value: V) {
+        withContext(Dispatchers.IO) {
+            lockFor(key).withLock {
+                val bytes = codec.encode(value)
+                if (bytes.size > codec.maxPayloadBytes) {
+                    error("Encoded payload for $key exceeds maxPayloadBytes (${bytes.size})")
+                }
+                val target = fileFor(key)
+                Files.createDirectories(target.parent)
+                val tmp = target.resolveSibling(target.fileName.toString() + ".tmp")
+                Files.write(
+                    tmp,
+                    bytes,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE
+                )
+                Files.move(
+                    tmp,
+                    target,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+                Unit
             }
-            val target = fileFor(key)
-            Files.createDirectories(target.parent)
-            val tmp = target.resolveSibling(target.fileName.toString() + ".tmp")
-            Files.write(
-                tmp,
-                bytes,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING,
-                StandardOpenOption.WRITE
-            )
-            Files.move(
-                tmp,
-                target,
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
-            )
         }
     }
 

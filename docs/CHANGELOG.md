@@ -193,3 +193,8 @@
 - Cross-module smart cast on CommandContext.senderId (DefaultCommandManager)
 - Deprecated ThreadDeath checks removed from pipeline and resource registry
 - kottie-adapter-paper depends on kottie-core (PaperHostBridge symbols)
+
+## 2.9.3
+
+### Fixed
+- FileSystemRepository.save returns Unit (Files.move Path was leaking through withContext expression body)
