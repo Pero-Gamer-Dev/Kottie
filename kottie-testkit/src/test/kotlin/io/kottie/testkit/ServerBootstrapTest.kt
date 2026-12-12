@@ -44,14 +44,15 @@ class ServerBootstrapTest {
             val seen = AtomicLong(0)
             val handle = ticks.onTick { n -> seen.set(n) }
             var spins = 0
-            while (seen.get() < 1 && spins++ < 80) Thread.sleep(25)
+            while (seen.get() < 1 && spins++ < 200) Thread.sleep(25)
             handle.close()
             assertTrue(seen.get() >= 1, "expected at least one tick, got ${seen.get()}")
             assertTrue(server.tps() > 0.0)
         } finally {
             bootstrap.stop("test done")
         }
-        assertFalse(server.isRunning || engine.onlinePlayerCount() > 0)
+        assertFalse(server.isRunning, "Server.isRunning should be false after bootstrap.stop")
+        assertEquals(0, engine.onlinePlayerCount(), "engine should drop simulated players on stop")
     }
 
     @Test

@@ -223,3 +223,9 @@
 ### Fixed
 - DefaultComponentRegistry: reject same-id ComponentKey conflicts (data-class equality was masking them)
 - DefaultServerBootstrap.stop: call Server.shutdown so isRunning becomes false
+
+## 2.9.8
+
+### Fixed
+- DefaultServerBootstrap.stop marks Server.isRunning=false before plugin teardown
+- ServerBootstrapTest: clearer post-stop asserts + longer tick wait (JDK 21 CI)

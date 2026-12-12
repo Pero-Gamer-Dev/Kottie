@@ -87,16 +87,28 @@ class DefaultServerBootstrap(
 
     override fun stop(reason: String) {
         if (!running.compareAndSet(true, false)) return
+        // Mark server not running immediately (before slow plugin disable)
+        server?.shutdown(reason)
         tickExecutor?.shutdownNow()
         tickExecutor = null
         runBlocking {
-            runtime?.plugins?.disableAll()
-            runtime?.onDisable(Duration.ofSeconds(10))
+            try {
+                runtime?.plugins?.disableAll()
+            } catch (t: Throwable) {
+                log.warn("Plugin disable during stop failed", t)
+            }
+            try {
+                runtime?.onDisable(Duration.ofSeconds(5))
+            } catch (t: Throwable) {
+                log.warn("Runtime disable during stop failed", t)
+            }
         }
         runtime = null
-        // Flip Server.isRunning so observers (and tests) see a stopped server
-        server?.shutdown(reason)
-        engine.stop(reason)
+        try {
+            engine.stop(reason)
+        } catch (t: Throwable) {
+            log.warn("Engine stop failed", t)
+        }
         server = null
         tickService = null
         log.info("Server stopped: {}", reason)
