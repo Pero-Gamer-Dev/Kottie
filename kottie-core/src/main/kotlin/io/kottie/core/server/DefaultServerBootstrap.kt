@@ -94,6 +94,8 @@ class DefaultServerBootstrap(
             runtime?.onDisable(Duration.ofSeconds(10))
         }
         runtime = null
+        // Flip Server.isRunning so observers (and tests) see a stopped server
+        server?.shutdown(reason)
         engine.stop(reason)
         server = null
         tickService = null

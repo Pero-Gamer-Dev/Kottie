@@ -217,3 +217,9 @@
 - Flaky region/scheduler tests (latches + in-memory region runs to completion)
 - PacketBus matches handlers by PacketType.id
 - ServiceRegistry priority re-sort without relying on COWAL in-place sort
+
+## 2.9.7
+
+### Fixed
+- DefaultComponentRegistry: reject same-id ComponentKey conflicts (data-class equality was masking them)
+- DefaultServerBootstrap.stop: call Server.shutdown so isRunning becomes false
