@@ -229,3 +229,12 @@
 ### Fixed
 - DefaultServerBootstrap.stop marks Server.isRunning=false before plugin teardown
 - ServerBootstrapTest: clearer post-stop asserts + longer tick wait (JDK 21 CI)
+
+## 3.0.0
+
+### Fixed
+- Observation events: handlers invoked on emit (fixes flaky subscription delivery race with SharedFlow replay=0)
+- EventEngineTest no longer depends on fixed delays for delivery
+
+### Release
+- First 3.x line from the 2.9.x foundation

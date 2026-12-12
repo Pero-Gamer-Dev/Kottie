@@ -35,7 +35,6 @@ class EventEngineTest {
             val event = CancellableActionEvent("act-1")
             runtime.eventBus.emit(event)
 
-            // emit should have waited for all handlers
             assertEquals(listOf("high", "mid", "normal"), order.toList())
         } finally {
             runtime.onDisable(Duration.ofSeconds(2))
@@ -74,15 +73,14 @@ class EventEngineTest {
             }
 
             runtime.eventBus.emit(TickObservationEvent(1))
-            delay(80)
-            assertEquals(1, count.get())
+            // Observation emit now invokes handlers synchronously before returning
+            assertEquals(1, count.get(), "first observation should be delivered before emit returns")
 
             sub.close()
             assertTrue(sub.isClosed)
 
             runtime.eventBus.emit(TickObservationEvent(2))
-            delay(80)
-            assertEquals(1, count.get()) // no further delivery
+            assertEquals(1, count.get(), "closed subscription must not receive further events")
         } finally {
             runtime.onDisable(Duration.ofSeconds(2))
         }
@@ -109,7 +107,6 @@ class EventEngineTest {
             val before = runtime.eventBus.metrics()
             runtime.eventBus.emit(TickObservationEvent(1))
             runtime.eventBus.emit(CancellableActionEvent("m"))
-            delay(50)
             val after = runtime.eventBus.metrics()
             assertTrue(after.emitted >= before.emitted + 2)
         } finally {

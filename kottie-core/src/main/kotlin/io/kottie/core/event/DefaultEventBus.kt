@@ -8,7 +8,6 @@ import io.kottie.api.event.Subscription
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -23,9 +22,8 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Event bus implementing observation vs decision delivery contracts.
  *
- * Observation: SharedFlow with bounded buffer (DROP_OLDEST under overload).
- * Decision: per-type handler list, sequential invocation under a mutex;
- *           emit() suspends until all handlers complete.
+ * Observation: handlers invoked on emit (deterministic), plus SharedFlow fan-out.
+ * Decision: per-type ordered handler list; emit() suspends until all complete.
  */
 class DefaultEventBus(
     private val scope: CoroutineScope
@@ -39,16 +37,20 @@ class DefaultEventBus(
     private val handlerFailures = AtomicLong(0)
     private val activeSubs = AtomicInteger(0)
 
-    // Observation path
     private val observationFlows =
         ConcurrentHashMap<Class<out KottieEvent>, MutableSharedFlow<KottieEvent>>()
 
-    // Decision path: ordered handler lists
+    private data class ObservationHandler(
+        val handler: suspend (KottieEvent) -> Unit
+    )
+
+    private val observationHandlers =
+        ConcurrentHashMap<Class<out KottieEvent>, CopyOnWriteArrayList<ObservationHandler>>()
+
     private data class DecisionHandler(
         val priority: Int,
         val order: Long,
-        val handler: suspend (KottieEvent) -> Unit,
-        val job: Job? = null // unused for decision; kept for symmetry
+        val handler: suspend (KottieEvent) -> Unit
     )
 
     private val decisionHandlers =
@@ -73,22 +75,18 @@ class DefaultEventBus(
         priority: Int,
         handler: suspend (E) -> Unit
     ): Subscription {
-        // We don't know the category of future events at subscribe time, so we
-        // register for both paths. Observation uses a collector job; Decision
-        // uses an ordered list.
         activeSubs.incrementAndGet()
 
-        val observationJob = scope.launch {
+        @Suppress("UNCHECKED_CAST")
+        val obsHandler = ObservationHandler(handler as suspend (KottieEvent) -> Unit)
+        val obsList = observationHandlers.computeIfAbsent(type) { CopyOnWriteArrayList() }
+        obsList.add(obsHandler)
+
+        // Optional SharedFlow collector for Flow-style consumers / diagnostics
+        val observationJob: Job = scope.launch {
             observationFlow(type).collect { event ->
                 if (event.category != EventCategory.OBSERVATION) return@collect
-                @Suppress("UNCHECKED_CAST")
-                try {
-                    handler(event as E)
-                    delivered.incrementAndGet()
-                } catch (t: Throwable) {
-                    handlerFailures.incrementAndGet()
-                    log.error("Observation handler for ${type.simpleName} failed", t)
-                }
+                // Handlers are invoked from emitObservation; flow is informational fan-out only
             }
         }
 
@@ -100,7 +98,6 @@ class DefaultEventBus(
             handler = handler as suspend (KottieEvent) -> Unit
         )
         decisionList.add(decisionHandler)
-        // Keep sorted by priority desc, then registration order asc
         decisionList.sortWith(compareByDescending<DecisionHandler> { it.priority }.thenBy { it.order })
 
         return object : Subscription {
@@ -109,6 +106,7 @@ class DefaultEventBus(
             override fun close() {
                 if (closed.compareAndSet(false, true)) {
                     observationJob.cancel()
+                    obsList.remove(obsHandler)
                     decisionList.remove(decisionHandler)
                     activeSubs.decrementAndGet()
                 }
@@ -125,13 +123,23 @@ class DefaultEventBus(
     }
 
     private suspend fun emitObservation(event: KottieEvent) {
-        val flow = observationFlow(event.javaClass)
-        val ok = flow.tryEmit(event)
-        if (!ok) {
-            dropped.incrementAndGet()
-            log.warn("Observation event dropped (buffer full): {}", event.javaClass.simpleName)
+        val type = event.javaClass
+        val handlers = observationHandlers[type]?.toList().orEmpty()
+        for (h in handlers) {
+            try {
+                h.handler(event)
+                delivered.incrementAndGet()
+            } catch (t: Throwable) {
+                handlerFailures.incrementAndGet()
+                log.error("Observation handler for ${type.simpleName} failed", t)
+            }
         }
-        // delivered is counted inside the collector after successful handler run
+        // Fan-out for any external SharedFlow collectors
+        val flow = observationFlow(type)
+        if (!flow.tryEmit(event)) {
+            dropped.incrementAndGet()
+            log.warn("Observation flow buffer full: {}", type.simpleName)
+        }
     }
 
     private suspend fun emitDecision(event: KottieEvent) {
@@ -139,7 +147,6 @@ class DefaultEventBus(
         val handlers = decisionHandlers[type] ?: return
         val mutex = decisionMutexes.computeIfAbsent(type) { Mutex() }
         mutex.withLock {
-            // snapshot to avoid concurrent modification while iterating
             val snapshot = handlers.toList()
             for (h in snapshot) {
                 try {
@@ -148,7 +155,6 @@ class DefaultEventBus(
                 } catch (t: Throwable) {
                     handlerFailures.incrementAndGet()
                     log.error("Decision handler for ${type.simpleName} failed", t)
-                    // isolation: continue with remaining handlers
                 }
             }
         }
