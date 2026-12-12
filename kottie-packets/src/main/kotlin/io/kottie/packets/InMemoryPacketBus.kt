@@ -112,7 +112,7 @@ class InMemoryPacketBus(
         val snapshot = handlers.toList()
         for (reg in snapshot) {
             if (reg.direction != direction) continue
-            if (reg.type != null && reg.type != type) continue
+            if (reg.type != null && reg.type!!.id != type.id) continue
             try {
                 reg.handler.handle(ctx)
             } catch (t: Throwable) {

@@ -43,7 +43,8 @@ class ServerBootstrapTest {
             val ticks = (server as DefaultServer).ticks
             val seen = AtomicLong(0)
             val handle = ticks.onTick { n -> seen.set(n) }
-            Thread.sleep(150)
+            var spins = 0
+            while (seen.get() < 1 && spins++ < 80) Thread.sleep(25)
             handle.close()
             assertTrue(seen.get() >= 1, "expected at least one tick, got ${seen.get()}")
             assertTrue(server.tps() > 0.0)

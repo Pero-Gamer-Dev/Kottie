@@ -57,6 +57,11 @@ class InMemoryServerScheduler : ServerScheduler {
         serverExecutor.execute(block)
     }
 
+    /** Test helper: run on server thread and block until finished. */
+    fun executeOnServerThreadAndWait(block: () -> Unit) {
+        serverExecutor.submit(block).get()
+    }
+
     override fun isServerThread(): Boolean =
         Thread.currentThread() === serverThread
 

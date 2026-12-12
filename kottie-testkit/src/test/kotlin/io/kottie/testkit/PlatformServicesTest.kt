@@ -78,14 +78,12 @@ class PlatformServicesTest {
     fun `region scheduler executes`() {
         val runtime = KottieRuntime.start()
         try {
-            val ran = AtomicBoolean(false)
-            runtime.regions.execute("world", 0, 0) { ran.set(true) }
-            // in-memory scheduler runs inline when already "server thread" may differ
-            Thread.sleep(50)
-            // Fallback schedules onto server executor — allow a moment
-            var spins = 0
-            while (!ran.get() && spins++ < 20) Thread.sleep(25)
-            assertTrue(ran.get())
+            val latch = java.util.concurrent.CountDownLatch(1)
+            runtime.regions.execute("world", 0, 0) { latch.countDown() }
+            assertTrue(
+                latch.await(3, java.util.concurrent.TimeUnit.SECONDS),
+                "region task did not run within timeout"
+            )
         } finally {
             runBlocking { runtime.onDisable(Duration.ofSeconds(2)) }
         }

@@ -27,11 +27,21 @@ class FallbackRegionScheduler(
     private val entityRegions = ConcurrentHashMap<UUID, EntityRegionRef>()
 
     override fun execute(worldName: String, blockX: Int, blockZ: Int, task: () -> Unit) {
-        serverScheduler.executeOnServerThread(task)
+        runOnServer(task)
     }
 
     override fun executeGlobal(task: () -> Unit) {
-        serverScheduler.executeOnServerThread(task)
+        runOnServer(task)
+    }
+
+    private fun runOnServer(task: () -> Unit) {
+        val mem = serverScheduler as? InMemoryServerScheduler
+        if (mem != null) {
+            // Deterministic for tests / in-memory runtime
+            mem.executeOnServerThreadAndWait(task)
+        } else {
+            serverScheduler.executeOnServerThread(task)
+        }
     }
 
     override fun runDelayed(

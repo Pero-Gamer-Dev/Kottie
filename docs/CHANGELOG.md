@@ -210,3 +210,10 @@
 - PaperHostServicesTest: typed MutableList for inventory contents (Nothing? inference)
 - PlatformServicesTest: file-level PlatformMarker (local interfaces illegal)
 - PluginChannelPacketBridgeTest: import packets types; OutboundSink nested on real class
+
+## 2.9.6
+
+### Fixed
+- Flaky region/scheduler tests (latches + in-memory region runs to completion)
+- PacketBus matches handlers by PacketType.id
+- ServiceRegistry priority re-sort without relying on COWAL in-place sort

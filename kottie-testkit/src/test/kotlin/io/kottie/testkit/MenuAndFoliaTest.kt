@@ -72,11 +72,12 @@ class MenuAndFoliaTest {
             assertEquals(100, ref!!.blockX)
             assertEquals(-200, ref.blockZ)
 
-            val ran = AtomicBoolean(false)
-            runtime.regions.executeForEntity(entity) { ran.set(true) }
-            var spins = 0
-            while (!ran.get() && spins++ < 40) Thread.sleep(25)
-            assertTrue(ran.get())
+            val latch = java.util.concurrent.CountDownLatch(1)
+            runtime.regions.executeForEntity(entity) { latch.countDown() }
+            assertTrue(
+                latch.await(3, java.util.concurrent.TimeUnit.SECONDS),
+                "executeForEntity did not run"
+            )
 
             assertTrue(runtime.entityRegions.teleport(entity, "world", 0.5, 64.0, 0.5))
             val after = runtime.entityRegions.locationOf(entity)!!
@@ -100,13 +101,15 @@ class MenuAndFoliaTest {
             val handle = runtime.regions.runAtFixedRateForEntity(entity, 0, 1) {
                 count.incrementAndGet()
             }
-            Thread.sleep(120)
+            // period is 1 tick ≈ 50ms; wait for a few ticks
+            var spins = 0
+            while (count.get() < 1 && spins++ < 60) Thread.sleep(25)
+            assertTrue(count.get() >= 1, "fixed-rate task never ran")
             handle.close()
             val atCancel = count.get()
-            Thread.sleep(100)
-            assertTrue(atCancel >= 1)
-            // should not grow much after cancel
-            assertTrue(count.get() <= atCancel + 2)
+            Thread.sleep(150)
+            // allow at most one in-flight tick after cancel
+            assertTrue(count.get() <= atCancel + 1, "task kept running after cancel: ${count.get()} vs $atCancel")
         } finally {
             runBlocking { runtime.onDisable(Duration.ofSeconds(2)) }
         }

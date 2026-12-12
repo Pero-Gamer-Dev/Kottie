@@ -13,7 +13,10 @@ class DefaultServiceRegistry : ServiceRegistry {
     override fun <T : Any> register(type: Class<T>, instance: T, priority: Int) {
         val list = map.computeIfAbsent(type) { CopyOnWriteArrayList() }
         list.add(Entry(instance, priority))
-        list.sortByDescending { it.priority }
+        // Re-sort snapshot into a stable priority order (COWAL does not support Concurrent sort well)
+        val ordered = list.sortedByDescending { it.priority }
+        list.clear()
+        list.addAll(ordered)
     }
 
     override fun <T : Any> unregister(type: Class<T>, instance: T) {
