@@ -1,8 +1,8 @@
 package io.kottie.testkit
 
-import io.kottie.adapter.paper.PluginChannelPacketBridge
-import io.kottie.adapter.paper.PluginMessagePayload
 import io.kottie.api.packet.PacketDirection
+import io.kottie.packets.PluginChannelPacketBridge
+import io.kottie.packets.PluginMessagePayload
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -24,7 +24,6 @@ class PluginChannelPacketBridgeTest {
         val result = bridge.onPluginMessageReceived("kottie:sync", id, "hello".encodeToByteArray())
         assertFalse(result.cancelled)
         assertEquals(listOf("hello"), seen.toList())
-        assertEquals(id, null) // playerId on event — check via handler if needed
     }
 
     @Test

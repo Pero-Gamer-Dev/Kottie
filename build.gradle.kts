@@ -4,7 +4,7 @@ plugins {
 
 allprojects {
     group = "io.kottie"
-    version = "2.9.4"
+    version = "2.9.5"
 
     repositories {
         mavenCentral()

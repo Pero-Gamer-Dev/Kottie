@@ -63,13 +63,12 @@ class PlatformServicesTest {
     fun `service registry priority`() {
         val runtime = KottieRuntime.start()
         try {
-            interface Marker { val id: String }
-            class A : Marker { override val id = "a" }
-            class B : Marker { override val id = "b" }
-            runtime.services.register<Marker>(A(), priority = 1)
-            runtime.services.register<Marker>(B(), priority = 10)
-            assertEquals("b", runtime.services.get<Marker>()!!.id)
-            assertEquals(2, runtime.services.getAll(Marker::class.java).size)
+            class A : PlatformMarker { override val id = "a" }
+            class B : PlatformMarker { override val id = "b" }
+            runtime.services.register<PlatformMarker>(A(), priority = 1)
+            runtime.services.register<PlatformMarker>(B(), priority = 10)
+            assertEquals("b", runtime.services.get<PlatformMarker>()!!.id)
+            assertEquals(2, runtime.services.getAll(PlatformMarker::class.java).size)
         } finally {
             runBlocking { runtime.onDisable(Duration.ofSeconds(2)) }
         }
@@ -92,3 +91,6 @@ class PlatformServicesTest {
         }
     }
 }
+
+/** File-level (local interfaces are illegal in Kotlin). */
+interface PlatformMarker { val id: String }

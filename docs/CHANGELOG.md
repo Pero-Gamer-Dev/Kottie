@@ -203,3 +203,10 @@
 
 ### Fixed
 - examples/kotlin-plugin: null-safe ConfigService.observe() before collect
+
+## 2.9.5
+
+### Fixed
+- PaperHostServicesTest: typed MutableList for inventory contents (Nothing? inference)
+- PlatformServicesTest: file-level PlatformMarker (local interfaces illegal)
+- PluginChannelPacketBridgeTest: import packets types; OutboundSink nested on real class

@@ -36,12 +36,12 @@ class PaperHostServicesTest {
             name = "Steve",
             location = world.spawn
         )
+        val contents = MutableList<ItemStackSnapshot?>(36) { null }
+        contents[0] = ItemStackSnapshot(ItemType("minecraft:stone"), 1)
         val inv = InventorySnapshot(
             title = "inv",
             size = 36,
-            contents = List(36) { null }.toMutableList().also {
-                it[0] = ItemStackSnapshot(ItemType("minecraft:stone"), 1)
-            }
+            contents = contents
         )
         val teleported = AtomicReference<LocationSnapshot?>(null)
         val services = PaperHostServicesFactory.create(
