@@ -1,45 +1,110 @@
-# Kottie 3.0.1
+# Kottie
 
-Kotlin-first Minecraft server API / framework.
+**A Kotlin-first API and framework for Minecraft Java Edition servers.**
 
-**Stability & Integration Release** — correctness, lifecycle safety, deterministic behaviour, and documentation accuracy.
+Kottie provides modular server APIs for building Minecraft plugins and server integrations. Its component-based entity model works alongside services for events, scheduling, configuration, storage, networking, and host integration.
 
-## Highlights (3.0.1)
+Kottie is designed to be composed from modules rather than requiring a single monolithic server implementation. The current project version is **3.0.1** and targets **JDK 17**.
 
-- **EventBus**: observation handlers run inline on `emit` (deterministic); cancellation and fatal JVM errors propagate; KDoc matches implementation
-- **Plugin loader**: directory + JAR classloaders; transactional reload (old plugin preserved on failure); resource cleanup always runs; deterministic dependency order
-- **Descriptors**: bounded input, duplicate-key rejection, validated IDs/versions
-- **Network framing**: canonical v1 layout (2-byte string lengths, 4-byte payload length); strict decoder rejects trailing bytes; configurable payload limits enforced
-- **Redis**: transactional connect; single reconnect owner (`ReconnectableRedisTransport`); terminal `close()` distinct from disconnect; bridge default `autoReconnect=false`
-- **Runtime / hosts**: Paper and Velocity bridges inject messenger/permissions/proxy in PAPER/VELOCITY mode (not TEST)
-- **Bootstrap**: transactional startup with reverse-order rollback; TPS validation
-- **Resource registry**: OPEN → CLOSING → CLOSED; registration after close rejected
+## Features
 
-## Build
+- **Entity components and queries** — build entities from registered components and query by component requirements.
+- **Server APIs** — access players, worlds, inventories, menus, permissions, commands, messaging, and other services through API interfaces.
+- **Events and scheduling** — subscribe to events and use server- or region-aware scheduling APIs.
+- **Plugin lifecycle and loading** — manage plugin lifecycle, resources, descriptors, and reloads.
+- **Configuration** — load typed configuration and observe updates.
+- **Serialization and storage** — use structured payload codecs and storage interfaces, with in-memory and filesystem implementations in the project.
+- **Networking and clustering** — use packet and plugin-channel abstractions, Redis transports, and cluster messaging.
+- **Host integration** — integrate with Paper and Velocity through adapter APIs.
+- **Coroutines** — use Kotlin coroutine support for asynchronous plugin work.
+
+## Project modules
+
+| Area | Modules |
+| --- | --- |
+| API and runtime | `kottie-api`, `kottie-core`, `kottie-server-spi` |
+| Entities and coroutines | `kottie-ecs-api`, `kottie-ecs-runtime`, `kottie-coroutines` |
+| Configuration and data | `kottie-config`, `kottie-serialization`, `kottie-storage` |
+| Messaging and networking | `kottie-packets`, `kottie-network`, `kottie-cluster` |
+| Server integrations | `kottie-adapter-paper`, `kottie-adapter-velocity` |
+| Tests and examples | `kottie-testkit`, `examples/kotlin-plugin`, `examples/java-plugin` |
+
+## Requirements
+
+- JDK 17 or newer
+- Gradle Wrapper (included)
+
+## Build and test
 
 ```bash
-chmod +x gradlew
-./gradlew assemble :kottie-testkit:test --no-daemon --stacktrace
+./gradlew assemble :kottie-testkit:test --no-daemon
 ```
 
-Requires **JDK 17+** (CI matrix: 17 and 21).
+The test suite is in `kottie-testkit`. The example modules are compile-time samples, not published artifacts.
 
-## Coordinates
+## Add Kottie to a plugin
+
+Kottie artifacts use the `io.kottie` group and project version `3.0.1`. The project does not configure a public Maven repository for consumers by default. To build and publish artifacts locally:
+
+```bash
+./gradlew publishToMavenLocal
+```
+
+Then add Maven Local and the API dependency to your plugin project:
 
 ```kotlin
-implementation("io.kottie:kottie-api:3.0.1")
-implementation("io.kottie:kottie-core:3.0.1")
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly("io.kottie:kottie-api:3.0.1")
+}
 ```
 
-Repository: https://github.com/Pero-Gamer-Dev/Kottie
+Include additional Kottie modules when your integration needs them. To publish to an external Maven repository, see [Publishing](docs/publishing.md).
 
-## Known limitations
+## Example
 
-- Host adapters are **callback-based** integration kits — not automatic native Paper/Velocity plugins
-- Redis Pub/Sub is **at-most-once**, non-durable
-- Storage module is an SPI; no built-in JDBC/MySQL provider ships in this release
-- Descriptor parser supports key:value and block lists (not full YAML 1.1)
+This example subscribes to player joins and attaches a component. The subscription should be closed when the plugin is disabled.
+
+```kotlin
+import io.kottie.api.Kottie
+import io.kottie.api.ecs.components.ManaComponent
+import io.kottie.api.event.player.PlayerJoinEvent
+import io.kottie.api.event.subscribe
+
+fun registerPlayerProfiles(kottie: Kottie): AutoCloseable =
+    kottie.eventBus.subscribe<PlayerJoinEvent> { event ->
+        kottie.scheduler.onServerThread {
+            event.entity.set(
+                ManaComponent.KEY,
+                ManaComponent(maxMana = 100, currentMana = 100)
+            )
+        }
+    }
+```
+
+See the [Kotlin example](examples/kotlin-plugin/src/main/kotlin/MyCustomPlugin.kt) for plugin lifecycle, component queries, coroutine tasks, and optional cluster/config usage. The [Java example](examples/java-plugin/src/main/java/example/JavaExamplePlugin.java) demonstrates Java interoperability.
+
+## Behavior and limitations
+
+- Event observation handlers run inline when an event is emitted; events are not automatically dispatched asynchronously.
+- Paper and Velocity adapters are callback-based integration kits, not standalone native server plugins.
+- Redis Pub/Sub is at-most-once and non-durable.
+- Storage is an SPI; this release does not include a JDBC or MySQL provider.
+- The descriptor parser supports `key: value` fields and block lists, not the full YAML 1.1 specification.
+- Coroutines are available for asynchronous work, but they do not make blocking operations non-blocking automatically.
+
+## Documentation
+
+- [Documentation index](docs/INDEX.md)
+- [Changelog](docs/CHANGELOG.md)
+- [Migration guide](docs/migration-guide.md)
+- [Kotlin and Java examples](examples/README.md)
+- [3.0.1 release notes](docs/releases/3.0.1.md)
 
 ## License
 
-MIT
+Kottie is distributed under the [MIT License](LICENSE).
