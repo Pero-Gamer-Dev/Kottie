@@ -3,26 +3,37 @@ package io.kottie.api.event
 /**
  * Typed event bus with explicit subscription ownership and delivery contracts.
  *
- * ## Delivery guarantees (per [EventCategory])
+ * ## Delivery guarantees (per [EventCategory]) — Kottie 3.0.1
  *
- * - **OBSERVATION**: asynchronous, bounded buffer, isolated handlers.
- *   Under overload the oldest events may be dropped; drops are counted.
+ * - **OBSERVATION**: handlers are invoked **inline** by [emit] in registration order
+ *   (deterministic, same calling coroutine). Ordinary handler exceptions are isolated
+ *   and do not prevent subsequent handlers. There is no hidden buffer or drop policy
+ *   for the primary observation path.
  * - **DECISION**: sequential delivery for a single emission; never silently dropped.
  *   [emit] suspends until all registered handlers for that event have completed
- *   (or failed in isolation).
+ *   (or failed in isolation). Decision emission for a given event type is serialized.
  *
- * Ordering: handlers for a single emission of a DECISION event run in
- * registration order. OBSERVATION events do not guarantee global order
- * across concurrent emitters.
+ * Ordering: handlers for a single emission run in descending priority, then
+ * registration order. OBSERVATION events do not guarantee global order across
+ * concurrent emitters.
+ *
+ * ## Exception policy
+ *
+ * - [kotlinx.coroutines.CancellationException] is always rethrown (cancellation propagates).
+ * - Fatal JVM errors ([VirtualMachineError], [LinkageError], and related) are not swallowed.
+ * - Ordinary handler exceptions are isolated, counted in metrics, and logged by the implementation.
  */
 interface EventBus {
 
     /**
      * Subscribe to events of the given type.
      *
+     * Handlers are registered for both observation and decision categories; only the
+     * category matching the emitted event is invoked.
+     *
      * @param type event class
      * @param priority higher values run earlier for DECISION events (default 0)
-     * @param handler suspending handler; exceptions are isolated and do not
+     * @param handler suspending handler; ordinary exceptions are isolated and do not
      *                cancel other handlers or the bus
      */
     fun <E : KottieEvent> subscribe(
@@ -33,6 +44,7 @@ interface EventBus {
 
     /**
      * Emit an event according to its [KottieEvent.category] contract.
+     * Observation handlers run inline; decision handlers are ordered and awaited.
      */
     suspend fun <E : KottieEvent> emit(event: E)
 
@@ -44,6 +56,9 @@ interface EventBus {
 
 /**
  * Basic counters exposed for diagnostics and tests.
+ *
+ * [dropped] is retained for binary compatibility but is always zero under the
+ * 3.0.1 inline-observation contract (no lossy buffer on the primary path).
  */
 data class EventBusMetrics(
     val emitted: Long = 0,

@@ -30,7 +30,8 @@ class RedisNetworkBridge(
     private val scope: CoroutineScope,
     override val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     override val outagePolicy: OutagePolicy = OutagePolicy.DROP_STALE,
-    private val autoReconnect: Boolean = true
+    private val autoReconnect: Boolean = false, // K301-18: ReconnectableRedisTransport is sole reconnect owner
+    private val maxPayloadBytes: Int = NetworkMessageCodec.DEFAULT_MAX_PAYLOAD_BYTES
 ) : NetworkBridge {
 
     private val log = LoggerFactory.getLogger(RedisNetworkBridge::class.java)
@@ -78,7 +79,7 @@ class RedisNetworkBridge(
 
     override suspend fun publish(message: NetworkMessage) {
         ensureConnected()
-        val bytes = NetworkMessageCodec.encode(message)
+        val bytes = NetworkMessageCodec.encode(message, maxPayloadBytes)
         try {
             transport.publish(message.channel, bytes)
         } catch (t: Throwable) {
@@ -158,7 +159,7 @@ class RedisNetworkBridge(
         val handle = transport.subscribe(channel) { bytes ->
             scope.launch {
                 try {
-                    val msg = NetworkMessageCodec.decode(bytes)
+                    val msg = NetworkMessageCodec.decode(bytes, maxPayloadBytes)
                     dispatchLocal(msg)
                 } catch (t: Throwable) {
                     log.error("Failed to decode/dispatch message on {}", channel, t)

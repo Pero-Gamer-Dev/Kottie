@@ -1,88 +1,44 @@
-# Kottie
-
-Kottie is a modern, high-performance, asynchronous-first server API engineered for Minecraft Java Edition architectures. Built from the ground up with Kotlin and Java compatibility in mind, Kottie shifts away from the monolithic legacy designs of Bukkit to deliver a highly customizable, component-driven, network-ready development platform.
-
-##  Key Features
-
-* **Asynchronous Reactive Pipeline:** Powered by Kotlin Coroutines and asynchronous flows. Say goodbye to main-thread TPS drops caused by blocking database queries or heavy plugin loops.
-* **Component Entity System (ECS):** Ditch fragile inheritance models. Game entities are highly modular data carriers—attach custom metadata, custom pathfinding, or custom network states instantly.
-* **Network-First Architecture:** Native, structured serialization targets out-of-the-box. Built to securely distribute player inventories, custom mechanics, and game cross-states across multi-instance server networks via Redis or database pools.
-* **Declarative Config Streams:** Automatically map files directly to clean data types. Supports live hot-reloading streams natively without interrupting the runtime server environment.
-* **Packet Interception Layer:** Complete, high-performance packet manipulation API exposed safely out of the box, allowing developers to craft per-player mechanics flawlessly.
-
-##  Quick Start (Kotlin DSL Example)
-
-```kotlin
-import io.kottie.api.Kottie
-import io.kottie.api.event.player.AsyncPlayerJoinEvent
-import io.kottie.api.ecs.components.ManaComponent
-import kotlinx.coroutines.flow.collect
-
-class MyCustomPlugin {
-    suspend fun onEnable() {
-        val eventBus = Kottie.getEventBus()
-
-        // Asynchronously listen to incoming player connections
-        eventBus.listen(AsyncPlayerJoinEvent::class.java).collect { event ->
-            val player = event.player
-            
-            // Attaching custom high-quality mechanics via components
-            player.addComponent(ManaComponent(maxMana = 100, currentMana = 100))
-            
-            println("Successfully initialized custom network profile for \${player.name}")
-        }
-    }
-}
-```
-
-##  Installation & Dependency Management
-
-### Gradle (Kotlin DSL)
-```kotlin
-repositories {
-    maven("https://kottie.io")
-}
-
-dependencies {
-    compileOnly("io.kottie:kottie-api:1.0.0")
-}
-```
-
-### Maven
-```xml
-<repository>
-    <id>kottie-repo</id>
-    <url>https://kottie.io</url>
-</repository>
-
-<dependency>
-    <groupId>io.kottie</groupId>
-    <artifactId>kottie-api</artifactId>
-    <version>1.0.0</version>
-    <scope>provided</scope>
-</dependency>
-```
-
-##  License
-Kottie API is distributed under the MIT License, providing complete legal security and freedom for enterprise networks and commercial plugins alike.
-
-# Kottie 3.0.0
+# Kottie 3.0.1
 
 Kotlin-first Minecraft server API / framework.
 
-## Highlights
+**Stability & Integration Release** — correctness, lifecycle safety, deterministic behaviour, and documentation accuracy.
 
-- Reliable **observation event delivery** (handlers run on emit; no SharedFlow race)
-- Runtime builder, host-backed Paper/Velocity services
-- Lettuce Redis transport, ECS, plugin loader, server bootstrap SPI
-- CI on **JDK 17 and 21**
+## Highlights (3.0.1)
+
+- **EventBus**: observation handlers run inline on `emit` (deterministic); cancellation and fatal JVM errors propagate; KDoc matches implementation
+- **Plugin loader**: directory + JAR classloaders; transactional reload (old plugin preserved on failure); resource cleanup always runs; deterministic dependency order
+- **Descriptors**: bounded input, duplicate-key rejection, validated IDs/versions
+- **Network framing**: canonical v1 layout (2-byte string lengths, 4-byte payload length); strict decoder rejects trailing bytes; configurable payload limits enforced
+- **Redis**: transactional connect; single reconnect owner (`ReconnectableRedisTransport`); terminal `close()` distinct from disconnect; bridge default `autoReconnect=false`
+- **Runtime / hosts**: Paper and Velocity bridges inject messenger/permissions/proxy in PAPER/VELOCITY mode (not TEST)
+- **Bootstrap**: transactional startup with reverse-order rollback; TPS validation
+- **Resource registry**: OPEN → CLOSING → CLOSED; registration after close rejected
 
 ## Build
 
 ```bash
 chmod +x gradlew
-bash gradlew assemble :kottie-testkit:test --no-daemon --stacktrace
+./gradlew assemble :kottie-testkit:test --no-daemon --stacktrace
 ```
+
+Requires **JDK 17+** (CI matrix: 17 and 21).
+
+## Coordinates
+
+```kotlin
+implementation("io.kottie:kottie-api:3.0.1")
+implementation("io.kottie:kottie-core:3.0.1")
+```
+
+Repository: https://github.com/Pero-Gamer-Dev/Kottie
+
+## Known limitations
+
+- Host adapters are **callback-based** integration kits — not automatic native Paper/Velocity plugins
+- Redis Pub/Sub is **at-most-once**, non-durable
+- Storage module is an SPI; no built-in JDBC/MySQL provider ships in this release
+- Descriptor parser supports key:value and block lists (not full YAML 1.1)
 
 ## License
 

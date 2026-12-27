@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.1 — Stability & Integration (2026-12-27)
+
+### Fixed (P0)
+- **EventBus** observation contract aligned with inline delivery; removed unused SharedFlow; `CancellationException` and fatal JVM errors no longer swallowed (K301-01, K301-02, K301-03)
+- **Plugin loader** creates classloaders for directory plugins; transactional reload; disable always cleans resources; failed enable rolls back resources (K301-04..07)
+- **Descriptors** bounds, duplicate keys, ID/version validation (K301-12, K301-13)
+- **Network codec** consistent length fields, trailing-byte rejection, typed `ProtocolException`, enforced max payload (K301-14..16)
+
+### Fixed (P1)
+- Redis transactional connect, single reconnect owner, terminal close (K301-17..21)
+- Paper/Velocity bridges inject host services and use PAPER/VELOCITY mode (K301-22..24)
+- Capability registry reflects injected providers (K301-25)
+- Resource registry state machine; bootstrap transactional start + config validation (K301-26..28)
+- POM URL and README synchronized with 3.0.1 (K301-30)
+
+### Compatibility
+- Public API signatures preserved where practical
+- Network frame v1 corrected to documented layout (treated as internal-only for this release)
+- Observation delivery KDoc corrected to match 3.0.0 runtime behaviour
+
+---
+
 ## 2.0.1
 
 ### Fixed

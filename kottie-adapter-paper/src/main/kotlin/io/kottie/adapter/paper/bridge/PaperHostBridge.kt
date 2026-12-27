@@ -48,10 +48,20 @@ class PaperHostBridge private constructor(
     val packetBridge: PluginChannelPacketBridge,
     val bundle: HostBridgeBundle
 ) {
-    fun startRuntime(): KottieRuntime = KottieRuntime.start(adapter)
+    /**
+     * Start runtime in PAPER mode with host messenger/permissions/regions injected (K301-22, K301-24).
+     */
+    fun startRuntime(): KottieRuntime =
+        KottieRuntimeBuilder()
+            .adapter(adapter)
+            .mode(RuntimeMode.PAPER)
+            .service(messenger)
+            .service(bundle.permissions)
+            .apply { regions = this@PaperHostBridge.regions }
+            .start()
 
     /**
-     * Start with host-backed players/worlds/inventories injected (capabilities marked AVAILABLE).
+     * Start with host-backed players/worlds/inventories plus bridge services injected.
      */
     fun startRuntime(hostServices: PaperHostServices): KottieRuntime =
         KottieRuntimeBuilder()
@@ -60,6 +70,9 @@ class PaperHostBridge private constructor(
             .service(hostServices.players)
             .service(hostServices.worlds)
             .service(hostServices.inventories)
+            .service(messenger)
+            .service(bundle.permissions)
+            .apply { regions = this@PaperHostBridge.regions }
             .start()
 
     companion object {

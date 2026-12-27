@@ -1,6 +1,10 @@
 package io.kottie.core.plugin.descriptor
 
 import io.kottie.api.plugin.PluginDescription
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import java.io.StringReader
 
 class DescriptorParseException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
@@ -13,66 +17,89 @@ interface PluginDescriptorParser {
 }
 
 /**
- * Supports simple key:value and YAML-style block lists for plugin.kottie / plugin.yml.
- * Not a full YAML 1.1 engine — documents limitations honestly.
+ * Descriptor parser using SnakeYAML SafeConstructor (K301-12, K301-13).
+ *
+ * Bounded input, duplicate-key detection via map construction, typed validation
+ * for id/version/main/dependencies. Rejects oversized descriptors and unsafe constructs.
  */
-class KottieYamlDescriptorParser : PluginDescriptorParser {
+class KottieYamlDescriptorParser(
+    private val maxBytes: Int = MAX_DESCRIPTOR_BYTES,
+    private val maxLines: Int = MAX_LINES,
+    private val maxListItems: Int = MAX_LIST_ITEMS
+) : PluginDescriptorParser {
+
     override fun supports(fileName: String): Boolean {
         val n = fileName.lowercase()
         return n == "plugin.kottie" || n == "plugin.yml" || n.endsWith(".kottie")
     }
 
     override fun parse(input: String): PluginDescription {
-        val map = linkedMapOf<String, Any>()
+        if (input.length > maxBytes) {
+            throw DescriptorValidationException(
+                "descriptor exceeds maximum size of $maxBytes bytes (${input.length})"
+            )
+        }
         val lines = input.lines()
-        var i = 0
-        while (i < lines.size) {
-            val raw = lines[i]
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) {
-                i++
-                continue
+        if (lines.size > maxLines) {
+            throw DescriptorValidationException(
+                "descriptor exceeds maximum of $maxLines lines (${lines.size})"
+            )
+        }
+
+        val options = LoaderOptions().apply {
+            codePointLimit = maxBytes
+            maxAliasesForCollections = 50
+            nestingDepthLimit = 16
+            isAllowDuplicateKeys = false
+        }
+        val yaml = Yaml(SafeConstructor(options))
+        val loaded: Any? = try {
+            yaml.load(StringReader(input))
+        } catch (t: Throwable) {
+            throw DescriptorParseException("YAML parse failed: ${t.message}", t)
+        }
+
+        if (loaded == null) {
+            throw DescriptorParseException("empty descriptor")
+        }
+        if (loaded !is Map<*, *>) {
+            throw DescriptorParseException("descriptor root must be a mapping")
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val map = normalizeMap(loaded as Map<Any?, Any?>)
+        return toDescription(map, maxListItems)
+    }
+
+    private fun normalizeMap(raw: Map<Any?, Any?>): Map<String, Any> {
+        val out = linkedMapOf<String, Any>()
+        for ((k, v) in raw) {
+            val key = k?.toString()?.trim()?.lowercase()
+                ?: throw DescriptorParseException("null key in descriptor")
+            if (out.containsKey(key)) {
+                throw DescriptorValidationException("duplicate key '$key'")
             }
-            val idx = line.indexOf(':').let { if (it < 0) line.indexOf('=') else it }
-            if (idx <= 0) {
-                i++
-                continue
-            }
-            val key = line.substring(0, idx).trim().lowercase()
-            val rest = line.substring(idx + 1).trim()
-            if (rest.isEmpty()) {
-                // possible block list
-                val list = mutableListOf<String>()
-                var j = i + 1
-                while (j < lines.size) {
-                    val child = lines[j]
-                    val trimmed = child.trim()
-                    if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                        j++
-                        continue
-                    }
-                    if (trimmed.startsWith("-")) {
-                        val item = trimmed.removePrefix("-").trim()
-                            .removeSurrounding("\"").removeSurrounding("'")
-                        if (item.isNotEmpty()) list.add(item)
-                        j++
-                    } else {
-                        break
-                    }
-                }
-                map[key] = list
-                i = j
-            } else {
-                val value = rest.removeSurrounding("\"").removeSurrounding("'")
-                map[key] = value
-                i++
+            out[key] = when (v) {
+                null -> ""
+                is Map<*, *> -> v // nested not used by schema but retained
+                is List<*> -> v.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }
+                is Number, is Boolean -> v.toString()
+                else -> v.toString().trim()
             }
         }
-        return toDescription(map)
+        return out
     }
 
     companion object {
-        fun toDescription(map: Map<String, Any>): PluginDescription {
+        const val MAX_DESCRIPTOR_BYTES = 64 * 1024
+        const val MAX_LINES = 2_000
+        const val MAX_LIST_ITEMS = 256
+
+        private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
+        private val MAIN_CLASS = Regex("^[A-Za-z_][\\w]*(\\.[A-Za-z_][\\w]*)*$")
+        private val VERSION_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+
+        fun toDescription(map: Map<String, Any>, maxListItems: Int = MAX_LIST_ITEMS): PluginDescription {
             fun scalar(key: String): String? = map[key]?.let {
                 when (it) {
                     is String -> it
@@ -83,25 +110,41 @@ class KottieYamlDescriptorParser : PluginDescriptorParser {
 
             fun list(key: String): List<String> {
                 val v = map[key] ?: return emptyList()
-                return when (v) {
+                val items = when (v) {
                     is List<*> -> v.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }
                     is String -> v.split(',').map { it.trim() }.filter { it.isNotEmpty() }
                     else -> emptyList()
                 }
+                if (items.size > maxListItems) {
+                    throw DescriptorValidationException(
+                        "list for '$key' exceeds maximum of $maxListItems items"
+                    )
+                }
+                return items
             }
 
-            val id = scalar("id") ?: scalar("name")?.lowercase()?.replace(' ', '-')
+            val rawId = scalar("id") ?: scalar("name")?.lowercase()?.replace(' ', '-')
                 ?: throw DescriptorParseException("descriptor missing id/name")
+            val id = rawId.trim().lowercase()
             if (id.isBlank()) throw DescriptorValidationException("plugin id blank")
+            if (!ID_PATTERN.matches(id)) {
+                throw DescriptorValidationException(
+                    "invalid plugin id '$id': must match [a-z0-9][a-z0-9_-]{0,63}"
+                )
+            }
 
             val name = scalar("name") ?: id
-            val version = scalar("version") ?: "0.0.0"
-            val main = scalar("main")
+            val version = (scalar("version") ?: "0.0.0").trim()
+            if (!VERSION_PATTERN.matches(version)) {
+                throw DescriptorValidationException("invalid version string: $version")
+            }
+
+            val main = scalar("main")?.trim()
             if (main != null && !MAIN_CLASS.matches(main)) {
                 throw DescriptorValidationException("invalid main class name: $main")
             }
 
-            val depend = (list("depend")).distinct()
+            val depend = list("depend").distinct()
             val soft = (list("softdepend") + list("soft-depend")).distinct()
             val loadBefore = (list("loadbefore") + list("load-before")).distinct()
             if (id in depend || id in soft) {
@@ -113,7 +156,7 @@ class KottieYamlDescriptorParser : PluginDescriptorParser {
                 name = name,
                 version = version,
                 mainClass = main,
-                authors = list("authors") + list("author"),
+                authors = (list("authors") + list("author")).distinct(),
                 depend = depend,
                 softDepend = soft,
                 loadBefore = loadBefore,
@@ -121,20 +164,32 @@ class KottieYamlDescriptorParser : PluginDescriptorParser {
                 apiVersion = scalar("api-version") ?: scalar("apiversion")
             )
         }
-
-        private val MAIN_CLASS = Regex("^[A-Za-z_][\\w]*(\\.[A-Za-z_][\\w]*)*$")
     }
 }
 
 class KottiePropertiesDescriptorParser : PluginDescriptorParser {
     override fun supports(fileName: String): Boolean =
-        fileName.lowercase().endsWith(".properties")
+        fileName.lowercase() == "kottie-plugin.properties" ||
+            fileName.lowercase().endsWith(".properties")
 
     override fun parse(input: String): PluginDescription {
-        val props = java.util.Properties()
-        props.load(input.byteInputStream())
+        if (input.length > KottieYamlDescriptorParser.MAX_DESCRIPTOR_BYTES) {
+            throw DescriptorValidationException("descriptor exceeds maximum size")
+        }
         val map = linkedMapOf<String, Any>()
-        props.forEach { k, v -> map[k.toString().lowercase()] = v.toString() }
+        for ((idx, raw) in input.lines().withIndex()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) continue
+            val eq = line.indexOf('=')
+            if (eq <= 0) {
+                throw DescriptorParseException("malformed properties line ${idx + 1}")
+            }
+            val key = line.substring(0, eq).trim().lowercase()
+            if (map.containsKey(key)) {
+                throw DescriptorValidationException("duplicate key '$key'")
+            }
+            map[key] = line.substring(eq + 1).trim()
+        }
         return KottieYamlDescriptorParser.toDescription(map)
     }
 }

@@ -22,7 +22,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.jar.JarFile
 
 /**
- * Production-oriented plugin loader with jar/dir discovery and per-plugin classloaders.
+ * Production-oriented plugin loader with jar/dir discovery, per-plugin classloaders,
+ * transactional enable/reload, and exception-safe cleanup (Kottie 3.0.1).
  */
 class DefaultPluginLoader(
     private val dataFolderRoot: Path? = null,
@@ -46,8 +47,7 @@ class DefaultPluginLoader(
     private val factories = CopyOnWriteArrayList<PluginInstanceFactory>()
 
     init {
-        // Built-in: instantiate main class via plugin classloader / parent
-        factories.add(PluginInstanceFactory { description, dataFolder ->
+        factories.add(PluginInstanceFactory { description, _ ->
             val main = description.mainClass ?: return@PluginInstanceFactory null
             val handle = plugins[description.id]
             val loader = handle?.classLoader ?: parentClassLoader
@@ -64,7 +64,7 @@ class DefaultPluginLoader(
     }
 
     override fun addInstanceFactory(factory: PluginInstanceFactory) {
-        factories.add(0, factory) // prefer host factories first
+        factories.add(0, factory)
     }
 
     override fun register(
@@ -74,7 +74,6 @@ class DefaultPluginLoader(
         sourcePath: Path?
     ): LoadedPlugin {
         require(description.id.isNotBlank()) { "plugin id blank" }
-        require(!plugins.containsKey(description.id)) { "plugin already registered: ${description.id}" }
         val folder = dataFolder ?: defaultDataFolder(description.id)
         folder?.let { Files.createDirectories(it) }
         val h = Handle(
@@ -84,7 +83,8 @@ class DefaultPluginLoader(
             dataFolder = folder,
             sourcePath = sourcePath
         )
-        plugins[description.id] = h
+        val existing = plugins.putIfAbsent(description.id, h)
+        require(existing == null) { "plugin already registered: ${description.id}" }
         return h
     }
 
@@ -94,7 +94,6 @@ class DefaultPluginLoader(
         sourcePath: Path?
     ): LoadedPlugin {
         require(description.id.isNotBlank())
-        require(!plugins.containsKey(description.id)) { "plugin already registered: ${description.id}" }
         val folder = dataFolder ?: defaultDataFolder(description.id)
         folder?.let { Files.createDirectories(it) }
         val h = Handle(
@@ -104,7 +103,8 @@ class DefaultPluginLoader(
             dataFolder = folder,
             sourcePath = sourcePath
         )
-        plugins[description.id] = h
+        val existing = plugins.putIfAbsent(description.id, h)
+        require(existing == null) { "plugin already registered: ${description.id}" }
         return h
     }
 
@@ -113,10 +113,8 @@ class DefaultPluginLoader(
         KottiePropertiesDescriptorParser()
     )
 
-    override fun parseDescriptor(text: String): PluginDescription {
-        // Default to YAML-shaped parser (supports block lists)
-        return KottieYamlDescriptorParser().parse(text)
-    }
+    override fun parseDescriptor(text: String): PluginDescription =
+        KottieYamlDescriptorParser().parse(text)
 
     fun parseDescriptor(fileName: String, text: String): PluginDescription {
         val parser = descriptorParsers.firstOrNull { it.supports(fileName) }
@@ -131,13 +129,24 @@ class DefaultPluginLoader(
                 val p = path.resolve(name)
                 if (Files.isRegularFile(p)) p else null
             } ?: error("no plugin descriptor in directory $path")
-            parseDescriptor(file.fileName.toString(), Files.readString(file, StandardCharsets.UTF_8))
+            val bytes = Files.readAllBytes(file)
+            if (bytes.size > KottieYamlDescriptorParser.MAX_DESCRIPTOR_BYTES) {
+                error("descriptor too large in $file")
+            }
+            parseDescriptor(file.fileName.toString(), bytes.toString(StandardCharsets.UTF_8))
         } else {
             JarFile(path.toFile()).use { jar ->
                 val entry = DESCRIPTOR_NAMES.firstNotNullOfOrNull { name -> jar.getJarEntry(name) }
                     ?: error("no plugin descriptor in jar $path")
                 jar.getInputStream(entry).use { input ->
-                    parseDescriptor(entry.name.substringAfterLast('/'), input.readBytes().toString(StandardCharsets.UTF_8))
+                    val bytes = input.readBytes()
+                    if (bytes.size > KottieYamlDescriptorParser.MAX_DESCRIPTOR_BYTES) {
+                        error("descriptor too large in $path")
+                    }
+                    parseDescriptor(
+                        entry.name.substringAfterLast('/'),
+                        bytes.toString(StandardCharsets.UTF_8)
+                    )
                 }
             }
         }
@@ -152,12 +161,14 @@ class DefaultPluginLoader(
         val folder = defaultDataFolder(description.id)
         folder?.let { Files.createDirectories(it) }
 
-        var loader: URLClassLoader? = null
-        if (Files.isRegularFile(absolute) && absolute.fileName.toString().endsWith(".jar", true)) {
-            loader = URLClassLoader(
-                arrayOf(absolute.toUri().toURL()),
-                parentClassLoader
-            )
+        val loader: URLClassLoader = when {
+            Files.isRegularFile(absolute) && absolute.fileName.toString().endsWith(".jar", true) -> {
+                URLClassLoader(arrayOf(absolute.toUri().toURL()), parentClassLoader)
+            }
+            Files.isDirectory(absolute) -> {
+                URLClassLoader(arrayOf(absolute.toUri().toURL()), parentClassLoader)
+            }
+            else -> error("unsupported plugin source (not jar or directory): $absolute")
         }
 
         val h = Handle(
@@ -168,7 +179,11 @@ class DefaultPluginLoader(
             sourcePath = absolute,
             classLoader = loader
         )
-        plugins[description.id] = h
+        val existing = plugins.putIfAbsent(description.id, h)
+        if (existing != null) {
+            try { loader.close() } catch (_: Throwable) {}
+            error("plugin already registered: ${description.id}")
+        }
         log.info("Loaded plugin {} v{} from {}", description.id, description.version, absolute)
         return h
     }
@@ -177,23 +192,22 @@ class DefaultPluginLoader(
         require(Files.isDirectory(directory)) { "not a directory: $directory" }
         val loaded = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
-
-        Files.list(directory).use { stream ->
-            stream.forEach { child ->
-                val name = child.fileName.toString()
-                val isJar = Files.isRegularFile(child) && name.endsWith(".jar", true)
-                val isDir = Files.isDirectory(child) && DESCRIPTOR_NAMES.any {
-                    Files.isRegularFile(child.resolve(it))
-                }
-                if (!isJar && !isDir) return@forEach
-                try {
-                    val plugin = loadFromPath(child)
-                    loaded.add(plugin.description.id)
-                } catch (t: Throwable) {
-                    val key = name
-                    failed[key] = t.message ?: t::class.simpleName ?: "error"
-                    log.warn("Failed to load plugin from {}: {}", child, t.message)
-                }
+        val children = Files.list(directory).use { stream ->
+            stream.sorted(Comparator.comparing { it.fileName.toString() }).toList()
+        }
+        for (child in children) {
+            val name = child.fileName.toString()
+            val isJar = Files.isRegularFile(child) && name.endsWith(".jar", true)
+            val isDir = Files.isDirectory(child) && DESCRIPTOR_NAMES.any {
+                Files.isRegularFile(child.resolve(it))
+            }
+            if (!isJar && !isDir) continue
+            try {
+                val plugin = loadFromPath(child)
+                loaded.add(plugin.description.id)
+            } catch (t: Throwable) {
+                failed[name] = t.message ?: t::class.simpleName ?: "error"
+                log.warn("Failed to load plugin from {}: {}", child, t.message)
             }
         }
         return PluginLoadReport(loaded = loaded, failed = failed)
@@ -205,16 +219,60 @@ class DefaultPluginLoader(
             existing.failureReason = "no sourcePath for reload"
             return false
         }
-        disable(pluginId)
-        closeClassLoader(existing)
-        plugins.remove(pluginId)
-        return try {
-            loadFromPath(source)
-            enable(pluginId)
+        val candidate: Handle
+        try {
+            val description = readDescriptorFrom(source)
+            if (description.id != pluginId) {
+                log.error("Reload source id mismatch: expected {}, got {}", pluginId, description.id)
+                return false
+            }
+            val loader = when {
+                Files.isRegularFile(source) && source.fileName.toString().endsWith(".jar", true) ->
+                    URLClassLoader(arrayOf(source.toUri().toURL()), parentClassLoader)
+                Files.isDirectory(source) ->
+                    URLClassLoader(arrayOf(source.toUri().toURL()), parentClassLoader)
+                else -> return false
+            }
+            candidate = Handle(
+                description = description,
+                state = PluginState.LOADED,
+                instance = null,
+                dataFolder = existing.dataFolder,
+                sourcePath = source,
+                classLoader = loader
+            )
         } catch (t: Throwable) {
-            log.error("Reload failed for {}", pluginId, t)
+            log.error("Reload staging failed for {}", pluginId, t)
+            return false
+        }
+        val activationOk = try {
+            activateHandle(candidate)
+        } catch (t: Throwable) {
+            log.error("Reload activation failed for {}", pluginId, t)
             false
         }
+        if (!activationOk) {
+            try { candidate.resources.closeAll() } catch (_: Throwable) {}
+            closeClassLoader(candidate)
+            return false
+        }
+        plugins[pluginId] = candidate
+        try {
+            if (existing.state == PluginState.ENABLED) {
+                try {
+                    (existing.instance as? PluginLifecycle)?.onDisable(Duration.ofSeconds(5))
+                } catch (t: Throwable) {
+                    log.warn("Old plugin onDisable failed during reload of {}", pluginId, t)
+                }
+                try { existing.resources.closeAll() } catch (t: Throwable) {
+                    log.warn("Old plugin resource cleanup failed during reload of {}", pluginId, t)
+                }
+            }
+            closeClassLoader(existing)
+        } catch (t: Throwable) {
+            log.warn("Post-swap cleanup of old plugin {} had errors", pluginId, t)
+        }
+        return true
     }
 
     override fun unload(pluginId: String): Boolean {
@@ -222,50 +280,55 @@ class DefaultPluginLoader(
         if (h.state == PluginState.ENABLED) {
             throw IllegalStateException("disable plugin before unload: $pluginId")
         }
+        val dependents = plugins.values.filter { other ->
+            other.state == PluginState.ENABLED &&
+                other.description.id != pluginId &&
+                pluginId in other.description.depend
+        }
+        if (dependents.isNotEmpty()) {
+            val names = dependents.joinToString { it.description.id }
+            throw IllegalStateException(
+                "cannot unload $pluginId: enabled dependents require it: $names"
+            )
+        }
         closeClassLoader(h)
         plugins.remove(pluginId)
         return true
     }
 
     override fun get(pluginId: String): LoadedPlugin? = plugins[pluginId]
-
     override fun plugins(): Collection<LoadedPlugin> = plugins.values.toList()
 
     override fun resolveLoadOrder(): List<String> {
-        val ids = plugins.keys.toSet()
+        val ids = plugins.keys.sorted()
+        val idSet = ids.toSet()
         val predecessors = HashMap<String, MutableSet<String>>()
-        ids.forEach { predecessors[it] = mutableSetOf() }
-
+        ids.forEach { predecessors[it] = sortedSetOf() }
         for (id in ids) {
             val desc = plugins[id]!!.description
             for (d in desc.depend) {
-                if (d !in ids) {
-                    throw IllegalStateException("missing hard dependency $d for $id")
-                }
+                if (d !in idSet) throw IllegalStateException("missing hard dependency $d for $id")
                 predecessors.getValue(id).add(d)
             }
             for (d in desc.softDepend) {
-                if (d in ids) predecessors.getValue(id).add(d)
+                if (d in idSet) predecessors.getValue(id).add(d)
             }
             for (later in desc.loadBefore) {
-                if (later in ids) predecessors.getValue(later).add(id)
+                if (later in idSet) predecessors.getValue(later).add(id)
             }
         }
-
         val result = ArrayList<String>()
         val visiting = LinkedHashSet<String>()
         val visited = HashSet<String>()
-
         fun visit(id: String) {
             if (id in visited) return
             if (id in visiting) throw IllegalStateException("plugin dependency cycle at $id")
             visiting.add(id)
-            predecessors[id].orEmpty().forEach { visit(it) }
+            predecessors[id].orEmpty().sorted().forEach { visit(it) }
             visiting.remove(id)
             visited.add(id)
             result.add(id)
         }
-
         ids.forEach { visit(it) }
         return result
     }
@@ -287,7 +350,6 @@ class DefaultPluginLoader(
     override suspend fun enable(pluginId: String): Boolean {
         val h = plugins[pluginId] ?: return false
         if (h.state == PluginState.ENABLED) return true
-        // Hard dependencies must already be ENABLED
         for (dep in h.description.depend) {
             val d = plugins[dep]
             if (d == null) {
@@ -301,6 +363,11 @@ class DefaultPluginLoader(
                 return false
             }
         }
+        return activateHandle(h)
+    }
+
+    private suspend fun activateHandle(h: Handle): Boolean {
+        val pluginId = h.description.id
         return try {
             if (h.instance == null) {
                 for (factory in factories) {
@@ -311,6 +378,11 @@ class DefaultPluginLoader(
                     }
                 }
             }
+            if (h.description.mainClass != null && h.instance == null) {
+                h.state = PluginState.FAILED
+                h.failureReason = "no instance created for main class ${h.description.mainClass}"
+                return false
+            }
             val lifecycle = h.instance as? PluginLifecycle
             lifecycle?.onEnable()
             h.state = PluginState.ENABLED
@@ -320,6 +392,9 @@ class DefaultPluginLoader(
             log.error("Failed to enable plugin {}", pluginId, t)
             h.state = PluginState.FAILED
             h.failureReason = t.message ?: t::class.simpleName
+            try { h.resources.closeAll() } catch (cleanup: Throwable) {
+                log.warn("Resource rollback after failed enable of {} failed", pluginId, cleanup)
+            }
             false
         }
     }
@@ -327,10 +402,22 @@ class DefaultPluginLoader(
     override suspend fun disable(pluginId: String): Boolean {
         val h = plugins[pluginId] ?: return false
         if (h.state != PluginState.ENABLED) return true
-        return try {
-            val lifecycle = h.instance as? PluginLifecycle
-            lifecycle?.onDisable(Duration.ofSeconds(5))
-            val closeErrors = h.resources.closeAll()
+        var lifecycleError: Throwable? = null
+        try {
+            try {
+                (h.instance as? PluginLifecycle)?.onDisable(Duration.ofSeconds(5))
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                lifecycleError = t
+                log.error("onDisable failed for plugin {}", pluginId, t)
+            }
+        } finally {
+            val closeErrors = try {
+                h.resources.closeAll()
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                listOf(t)
+            }
             if (closeErrors.isNotEmpty()) {
                 log.warn(
                     "Plugin {} resource cleanup: {} error(s): {}",
@@ -339,25 +426,29 @@ class DefaultPluginLoader(
                     closeErrors.first().message
                 )
             }
-            h.state = PluginState.DISABLED
-            true
-        } catch (t: Throwable) {
-            log.error("Failed to disable plugin {}", pluginId, t)
-            h.state = PluginState.FAILED
-            h.failureReason = t.message ?: t::class.simpleName
-            false
         }
+        if (lifecycleError != null) {
+            h.state = PluginState.FAILED
+            h.failureReason = lifecycleError.message ?: lifecycleError::class.simpleName
+            return false
+        }
+        h.state = PluginState.DISABLED
+        return true
     }
 
     private fun defaultDataFolder(pluginId: String): Path? =
         dataFolderRoot?.resolve(pluginId)
 
     private fun closeClassLoader(h: Handle) {
-        try {
-            h.classLoader?.close()
-        } catch (_: Throwable) {
-        }
+        val cl = h.classLoader
         h.classLoader = null
+        if (cl != null) {
+            try {
+                cl.close()
+            } catch (t: Throwable) {
+                log.warn("ClassLoader close failed for plugin {}: {}", h.description.id, t.message)
+            }
+        }
     }
 
     companion object {

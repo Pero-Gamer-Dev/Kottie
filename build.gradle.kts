@@ -4,7 +4,7 @@ plugins {
 
 allprojects {
     group = "io.kottie"
-    version = "3.0.0"
+    version = "3.0.1"
 
     repositories {
         mavenCentral()
@@ -86,7 +86,7 @@ subprojects {
                     pom {
                         name.set(project.name)
                         description.set("Kottie ${project.name}")
-                        url.set("https://github.com/example/kottie")
+                        url.set("https://github.com/Pero-Gamer-Dev/Kottie")
                         licenses {
                             license {
                                 name.set("MIT License")

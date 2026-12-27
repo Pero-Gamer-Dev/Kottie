@@ -29,13 +29,22 @@ class VelocityHostBridge private constructor(
 ) {
     val proxyService: ProxyService get() = presence.proxyService
 
-    fun startRuntime(): KottieRuntime = KottieRuntime.start(adapter)
+    /**
+     * Start in VELOCITY mode with messenger injected (K301-23, K301-24).
+     */
+    fun startRuntime(): KottieRuntime =
+        KottieRuntimeBuilder()
+            .adapter(adapter)
+            .mode(RuntimeMode.VELOCITY)
+            .service(messenger)
+            .start()
 
     fun startRuntimeWithProxy(): KottieRuntime =
         KottieRuntimeBuilder()
             .adapter(adapter)
             .mode(RuntimeMode.VELOCITY)
             .service(presence.proxyService)
+            .service(messenger)
             .start()
 
     fun onLogin(playerId: UUID, username: String, serverName: String? = null) {

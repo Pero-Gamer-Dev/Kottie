@@ -5,11 +5,8 @@ import io.kottie.api.event.EventBusMetrics
 import io.kottie.api.event.EventCategory
 import io.kottie.api.event.KottieEvent
 import io.kottie.api.event.Subscription
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
@@ -20,25 +17,25 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Event bus implementing observation vs decision delivery contracts.
+ * Event bus implementing the 3.0.1 observation vs decision delivery contracts.
  *
- * Observation: handlers invoked on emit (deterministic), plus SharedFlow fan-out.
+ * Observation: handlers invoked inline on emit (deterministic registration order).
  * Decision: per-type ordered handler list; emit() suspends until all complete.
+ *
+ * Exception policy: CancellationException is rethrown; VirtualMachineError /
+ * LinkageError and other fatal JVM errors are not swallowed. Ordinary handler
+ * failures are isolated and counted.
  */
 class DefaultEventBus(
-    private val scope: CoroutineScope
+    @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
 ) : EventBus {
 
     private val log = LoggerFactory.getLogger(DefaultEventBus::class.java)
 
     private val emitted = AtomicLong(0)
     private val delivered = AtomicLong(0)
-    private val dropped = AtomicLong(0)
     private val handlerFailures = AtomicLong(0)
     private val activeSubs = AtomicInteger(0)
-
-    private val observationFlows =
-        ConcurrentHashMap<Class<out KottieEvent>, MutableSharedFlow<KottieEvent>>()
 
     private data class ObservationHandler(
         val handler: suspend (KottieEvent) -> Unit
@@ -59,17 +56,6 @@ class DefaultEventBus(
         ConcurrentHashMap<Class<out KottieEvent>, Mutex>()
     private val registrationOrder = AtomicLong(0)
 
-    @Suppress("UNCHECKED_CAST")
-    private fun observationFlow(type: Class<out KottieEvent>): MutableSharedFlow<KottieEvent> {
-        return observationFlows.computeIfAbsent(type) {
-            MutableSharedFlow(
-                replay = 0,
-                extraBufferCapacity = 64,
-                onBufferOverflow = BufferOverflow.DROP_OLDEST
-            )
-        }
-    }
-
     override fun <E : KottieEvent> subscribe(
         type: Class<E>,
         priority: Int,
@@ -81,14 +67,6 @@ class DefaultEventBus(
         val obsHandler = ObservationHandler(handler as suspend (KottieEvent) -> Unit)
         val obsList = observationHandlers.computeIfAbsent(type) { CopyOnWriteArrayList() }
         obsList.add(obsHandler)
-
-        // Optional SharedFlow collector for Flow-style consumers / diagnostics
-        val observationJob: Job = scope.launch {
-            observationFlow(type).collect { event ->
-                if (event.category != EventCategory.OBSERVATION) return@collect
-                // Handlers are invoked from emitObservation; flow is informational fan-out only
-            }
-        }
 
         val decisionList = decisionHandlers.computeIfAbsent(type) { CopyOnWriteArrayList() }
         @Suppress("UNCHECKED_CAST")
@@ -105,7 +83,6 @@ class DefaultEventBus(
             override val isClosed: Boolean get() = closed.get()
             override fun close() {
                 if (closed.compareAndSet(false, true)) {
-                    observationJob.cancel()
                     obsList.remove(obsHandler)
                     decisionList.remove(decisionHandler)
                     activeSubs.decrementAndGet()
@@ -126,19 +103,7 @@ class DefaultEventBus(
         val type = event.javaClass
         val handlers = observationHandlers[type]?.toList().orEmpty()
         for (h in handlers) {
-            try {
-                h.handler(event)
-                delivered.incrementAndGet()
-            } catch (t: Throwable) {
-                handlerFailures.incrementAndGet()
-                log.error("Observation handler for ${type.simpleName} failed", t)
-            }
-        }
-        // Fan-out for any external SharedFlow collectors
-        val flow = observationFlow(type)
-        if (!flow.tryEmit(event)) {
-            dropped.incrementAndGet()
-            log.warn("Observation flow buffer full: {}", type.simpleName)
+            safeInvoke(type.simpleName, "observation", h.handler, event)
         }
     }
 
@@ -149,21 +114,42 @@ class DefaultEventBus(
         mutex.withLock {
             val snapshot = handlers.toList()
             for (h in snapshot) {
-                try {
-                    h.handler(event)
-                    delivered.incrementAndGet()
-                } catch (t: Throwable) {
-                    handlerFailures.incrementAndGet()
-                    log.error("Decision handler for ${type.simpleName} failed", t)
-                }
+                safeInvoke(type.simpleName, "decision", h.handler, event)
             }
         }
     }
 
+    /**
+     * Invoke a handler with the 3.0.1 exception policy.
+     * - CancellationException: rethrow
+     * - Fatal JVM errors: rethrow
+     * - Ordinary Throwable: isolate, count, log
+     */
+    private suspend fun safeInvoke(
+        eventName: String,
+        kind: String,
+        handler: suspend (KottieEvent) -> Unit,
+        event: KottieEvent
+    ) {
+        try {
+            handler(event)
+            delivered.incrementAndGet()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (isFatal(t)) throw t
+            handlerFailures.incrementAndGet()
+            log.error("$kind handler for $eventName failed", t)
+        }
+    }
+
+    private fun isFatal(t: Throwable): Boolean =
+        t is VirtualMachineError || t is LinkageError || t is InterruptedException
+
     override fun metrics(): EventBusMetrics = EventBusMetrics(
         emitted = emitted.get(),
         delivered = delivered.get(),
-        dropped = dropped.get(),
+        dropped = 0L, // no lossy buffer under 3.0.1 inline observation contract
         handlerFailures = handlerFailures.get(),
         activeSubscriptions = activeSubs.get()
     )

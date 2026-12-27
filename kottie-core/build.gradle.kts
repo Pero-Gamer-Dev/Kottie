@@ -6,4 +6,5 @@ dependencies {
     api(project(":kottie-config"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.slf4j.api)
+    implementation(libs.snakeyaml)
 }

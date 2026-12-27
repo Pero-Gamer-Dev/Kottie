@@ -67,19 +67,19 @@ class KottieRuntimeBuilder {
             RuntimeMode.VELOCITY -> DefaultCapabilityRegistry.forVelocityHostMode()
         }
         val reg = caps as? DefaultCapabilityRegistry
-        if (reg != null && mode != RuntimeMode.TEST) {
-            players?.let {
-                reg.set(KottieCapability.PLAYERS, CapabilityState.AVAILABLE, provider = it::class.simpleName)
+        // K301-25: derive capability state from final injected provider graph
+        if (reg != null) {
+            fun mark(cap: KottieCapability, provider: Any?) {
+                if (provider != null) {
+                    reg.set(cap, CapabilityState.AVAILABLE, provider = provider::class.simpleName)
+                }
             }
-            worlds?.let {
-                reg.set(KottieCapability.WORLDS, CapabilityState.AVAILABLE, provider = it::class.simpleName)
-            }
-            inventories?.let {
-                reg.set(KottieCapability.INVENTORIES, CapabilityState.AVAILABLE, provider = it::class.simpleName)
-            }
-            proxy?.let {
-                reg.set(KottieCapability.PROXY_PRESENCE, CapabilityState.AVAILABLE, provider = it::class.simpleName)
-            }
+            mark(KottieCapability.PLAYERS, players)
+            mark(KottieCapability.WORLDS, worlds)
+            mark(KottieCapability.INVENTORIES, inventories)
+            mark(KottieCapability.PROXY_PRESENCE, proxy)
+            mark(KottieCapability.MENUS, menus)
+            mark(KottieCapability.REGIONAL_SCHEDULING, regions)
         }
         return KottieRuntime(
             adapter = adapter,

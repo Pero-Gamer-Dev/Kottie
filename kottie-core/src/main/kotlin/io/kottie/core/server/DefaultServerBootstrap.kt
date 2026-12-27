@@ -36,53 +36,84 @@ class DefaultServerBootstrap(
 
     override fun start(): Server {
         check(running.compareAndSet(false, true)) { "server already running" }
+        require(config.tpsTarget in 1..1000) { "tpsTarget must be in 1..1000, got ${config.tpsTarget}" }
+        require(config.maxPlayers >= 0) { "maxPlayers must be >= 0" }
 
-        engine.start(config)
+        var stageEngine = false
+        var stageRuntime = false
+        var stageTick = false
+        try {
+            engine.start(config)
+            stageEngine = true
 
-        val adapter = EngineServerAdapter(engine)
-        val rt = KottieRuntime.start(adapter)
-        runtime = rt
+            val adapter = EngineServerAdapter(engine)
+            val rt = KottieRuntime.start(adapter)
+            runtime = rt
+            stageRuntime = true
 
-        val ticks = DefaultTickService(config.tpsTarget)
-        tickService = ticks
+            val ticks = DefaultTickService(config.tpsTarget)
+            tickService = ticks
 
-        if (config.autoLoadPlugins) {
-            config.pluginsDirectory?.let { dir ->
-                if (java.nio.file.Files.isDirectory(dir)) {
-                    val report = rt.plugins.loadFromDirectory(dir)
-                    log.info("Plugins discovered: {} failed={}", report.loaded, report.failed.keys)
-                    runBlocking {
-                        val failed = rt.plugins.enableAll()
-                        if (failed.isNotEmpty()) log.warn("Plugins failed to enable: {}", failed)
+            if (config.autoLoadPlugins) {
+                config.pluginsDirectory?.let { dir ->
+                    if (java.nio.file.Files.isDirectory(dir)) {
+                        val report = rt.plugins.loadFromDirectory(dir)
+                        log.info("Plugins discovered: {} failed={}", report.loaded, report.failed.keys)
+                        runBlocking {
+                            val failed = rt.plugins.enableAll()
+                            if (failed.isNotEmpty()) log.warn("Plugins failed to enable: {}", failed)
+                        }
                     }
                 }
             }
-        }
 
-        val svc = DefaultServer(engine, rt, config, ticks)
-        server = svc
-
-        // Simple dedicated tick loop (engines that self-tick can no-op engine.tick)
-        val periodMs = (1000L / config.tpsTarget.coerceAtLeast(1))
-        val exec = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "kottie-server-tick").apply { isDaemon = true }
-        }
-        tickExecutor = exec
-        exec.scheduleAtFixedRate({
-            if (!running.get()) return@scheduleAtFixedRate
-            try {
-                engine.tick()
-                ticks.pulse()
-            } catch (t: Throwable) {
-                log.error("Tick failure", t)
+            val svc = DefaultServer(engine, rt, config, ticks) {
+                stop("shutdown requested via Server")
             }
-        }, periodMs, periodMs, TimeUnit.MILLISECONDS)
+            server = svc
 
-        log.info(
-            "Server started brand={} api={} mc={}",
-            config.brand, config.apiVersion, config.minecraftVersions
-        )
-        return svc
+            val periodMs = (1000L / config.tpsTarget)
+            val exec = Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "kottie-server-tick").apply { isDaemon = true }
+            }
+            tickExecutor = exec
+            exec.scheduleAtFixedRate({
+                if (!running.get()) return@scheduleAtFixedRate
+                try {
+                    engine.tick()
+                    ticks.pulse()
+                } catch (t: Throwable) {
+                    log.error("Tick failure", t)
+                }
+            }, periodMs, periodMs, TimeUnit.MILLISECONDS)
+            stageTick = true
+
+            log.info(
+                "Server started brand={} api={} mc={}",
+                config.brand, config.apiVersion, config.minecraftVersions
+            )
+            return svc
+        } catch (t: Throwable) {
+            log.error("Server startup failed; rolling back", t)
+            if (stageTick) {
+                runCatching { tickExecutor?.shutdownNow() }
+                tickExecutor = null
+            }
+            if (stageRuntime) {
+                runBlocking {
+                    runCatching { runtime?.plugins?.disableAll() }
+                    runCatching { runtime?.onDisable(Duration.ofSeconds(5)) }
+                }
+                runtime = null
+            }
+            if (stageEngine) {
+                runCatching { engine.stop("startup failed: ${t.message}") }
+            }
+            server = null
+            tickService = null
+            running.set(false)
+            throw t
+        }
     }
 
     override fun stop(reason: String) {
@@ -119,7 +150,8 @@ class DefaultServer(
     private val engine: ServerEngine,
     private val runtime: KottieRuntime,
     private val config: ServerBootstrapConfig,
-    private val tickService: DefaultTickService
+    private val tickService: DefaultTickService,
+    private val onShutdownRequest: (() -> Unit)? = null
 ) : Server {
 
     @Volatile
@@ -159,9 +191,11 @@ class DefaultServer(
     }
 
     override fun shutdown(reason: String) {
+        if (!open) return
         open = false
-        // caller should also invoke bootstrap.stop; plugins may call this as a signal
         engine.broadcast(reason)
+        // K301-29: route through bootstrap coordinator when wired
+        onShutdownRequest?.invoke()
     }
 
     override fun worldNames(): Set<String> = engine.worldNames()
