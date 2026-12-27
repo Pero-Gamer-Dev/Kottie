@@ -4,7 +4,7 @@
 
 Kottie provides modular server APIs for building Minecraft plugins and server integrations. Its component-based entity model works alongside services for events, scheduling, configuration, storage, networking, and host integration.
 
-Kottie is designed to be composed from modules rather than requiring a single monolithic server implementation. The current project version is **3.0.1** and targets **JDK 17**.
+Kottie is designed to be composed from modules rather than requiring a single monolithic server implementation. The current project version is **3.0.1** and supports **JDK 17 and JDK 21**.
 
 ## Features
 
@@ -31,8 +31,10 @@ Kottie is designed to be composed from modules rather than requiring a single mo
 
 ## Requirements
 
-- JDK 17 or newer
+- JDK 17 or JDK 21
 - Gradle Wrapper (included)
+
+The project explicitly targets Java 17 bytecode, so applications and plugins can run on JDK 17 or JDK 21.
 
 ## Build and test
 
