@@ -1,5 +1,6 @@
 package io.kottie.testkit
 
+import io.kottie.api.lifecycle.LifecycleState
 import io.kottie.api.lifecycle.PluginLifecycle
 import io.kottie.api.plugin.PluginDescription
 import io.kottie.api.plugin.PluginState
@@ -8,6 +9,9 @@ import io.kottie.core.plugin.PluginResourceRegistryImpl
 import io.kottie.core.plugin.descriptor.DescriptorParseException
 import io.kottie.core.plugin.descriptor.DescriptorValidationException
 import io.kottie.core.plugin.descriptor.KottieYamlDescriptorParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -31,6 +35,8 @@ class Stability301PluginTest {
     }
 
     class FailingOnDisablePlugin : PluginLifecycle {
+        override val state = LifecycleState.DISCOVERED
+        override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         override suspend fun onEnable() {}
         override suspend fun onDisable(timeout: Duration) {
             throw RuntimeException("disable failed")
@@ -38,6 +44,8 @@ class Stability301PluginTest {
     }
 
     class FailOnEnablePlugin : PluginLifecycle {
+        override val state = LifecycleState.DISCOVERED
+        override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         override suspend fun onEnable() {
             throw RuntimeException("enable failed")
         }
@@ -84,6 +92,8 @@ class Stability301PluginTest {
         val resourcesRegistered = mutableListOf<CountingCloseable>()
         loader.addInstanceFactory { _, _ ->
             object : PluginLifecycle {
+                override val state = LifecycleState.DISCOVERED
+                override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 override suspend fun onEnable() {
                     val r = CountingCloseable()
                     resourcesRegistered.add(r)
@@ -96,6 +106,8 @@ class Stability301PluginTest {
         val desc = PluginDescription(id = "fail", name = "Fail", version = "1.0.0", mainClass = "x.Y")
         // register without main so factory is used — we pass instance directly instead
         val failing = object : PluginLifecycle {
+            override val state = LifecycleState.DISCOVERED
+            override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             override suspend fun onEnable() {
                 val h = loader.get("fail")!!
                 val r = CountingCloseable()
