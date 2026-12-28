@@ -44,6 +44,7 @@ class PaperHostBridge private constructor(
     val scheduler: ServerScheduler,
     val regions: RegionScheduler,
     val messenger: Messenger,
+    val permissions: PermissionService,
     val componentMessenger: ComponentMessenger,
     val packetBridge: PluginChannelPacketBridge,
     val bundle: HostBridgeBundle
@@ -51,29 +52,31 @@ class PaperHostBridge private constructor(
     /**
      * Start runtime in PAPER mode with host messenger/permissions/regions injected (K301-22, K301-24).
      */
-    fun startRuntime(): KottieRuntime =
-        KottieRuntimeBuilder()
+    fun startRuntime(): KottieRuntime {
+        val builder = KottieRuntimeBuilder()
             .adapter(adapter)
             .mode(RuntimeMode.PAPER)
             .service(messenger)
-            .service(bundle.permissions)
-            .apply { regions = this@PaperHostBridge.regions }
-            .start()
+            .service(permissions)
+        builder.regions = regions
+        return builder.start()
+    }
 
     /**
      * Start with host-backed players/worlds/inventories plus bridge services injected.
      */
-    fun startRuntime(hostServices: PaperHostServices): KottieRuntime =
-        KottieRuntimeBuilder()
+    fun startRuntime(hostServices: PaperHostServices): KottieRuntime {
+        val builder = KottieRuntimeBuilder()
             .adapter(adapter)
             .mode(RuntimeMode.PAPER)
             .service(hostServices.players)
             .service(hostServices.worlds)
             .service(hostServices.inventories)
             .service(messenger)
-            .service(bundle.permissions)
-            .apply { regions = this@PaperHostBridge.regions }
-            .start()
+            .service(permissions)
+        builder.regions = regions
+        return builder.start()
+    }
 
     companion object {
         fun create(
@@ -115,7 +118,8 @@ class PaperHostBridge private constructor(
                 componentMessenger = componentMessenger
             )
             return PaperHostBridge(
-                adapter, scheduler, regions, messenger, componentMessenger, packetBridge, bundle
+                adapter, scheduler, regions, messenger, permissions,
+                componentMessenger, packetBridge, bundle
             )
         }
     }
