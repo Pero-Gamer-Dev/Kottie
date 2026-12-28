@@ -4,7 +4,6 @@ import io.kottie.api.plugin.PluginDescription
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
-import java.io.StringReader
 
 class DescriptorParseException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
@@ -52,9 +51,12 @@ class KottieYamlDescriptorParser(
             nestingDepthLimit = 16
             isAllowDuplicateKeys = false
         }
+        // SafeConstructor(options) carries LoaderOptions limits.
+        // Explicit type arg Any avoids Kotlin inferring load<T>() as Void
+        // (ClassCastException: LinkedHashMap cannot be cast to Void).
         val yaml = Yaml(SafeConstructor(options))
         val loaded: Any? = try {
-            yaml.load(StringReader(input))
+            yaml.load<Any>(input)
         } catch (t: Throwable) {
             throw DescriptorParseException("YAML parse failed: ${t.message}", t)
         }
@@ -63,7 +65,7 @@ class KottieYamlDescriptorParser(
             throw DescriptorParseException("empty descriptor")
         }
         if (loaded !is Map<*, *>) {
-            throw DescriptorParseException("descriptor root must be a mapping")
+            throw DescriptorParseException("descriptor root must be a mapping, got ${loaded::class.simpleName}")
         }
 
         @Suppress("UNCHECKED_CAST")

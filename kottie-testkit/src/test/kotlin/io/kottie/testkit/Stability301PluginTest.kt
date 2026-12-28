@@ -2,6 +2,9 @@ package io.kottie.testkit
 
 import io.kottie.api.lifecycle.LifecycleState
 import io.kottie.api.lifecycle.PluginLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import io.kottie.api.plugin.PluginDescription
 import io.kottie.api.plugin.PluginState
 import io.kottie.core.plugin.DefaultPluginLoader
@@ -9,9 +12,6 @@ import io.kottie.core.plugin.PluginResourceRegistryImpl
 import io.kottie.core.plugin.descriptor.DescriptorParseException
 import io.kottie.core.plugin.descriptor.DescriptorValidationException
 import io.kottie.core.plugin.descriptor.KottieYamlDescriptorParser
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -34,22 +34,26 @@ class Stability301PluginTest {
         }
     }
 
-    class FailingOnDisablePlugin : PluginLifecycle {
-        override val state = LifecycleState.DISCOVERED
-        override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        override suspend fun onEnable() {}
+    private fun testScope() = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    class FailingOnDisablePlugin(
+        override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    ) : PluginLifecycle {
+        override var state: LifecycleState = LifecycleState.DISCOVERED
+        override suspend fun onEnable() { state = LifecycleState.RUNNING }
         override suspend fun onDisable(timeout: Duration) {
             throw RuntimeException("disable failed")
         }
     }
 
-    class FailOnEnablePlugin : PluginLifecycle {
-        override val state = LifecycleState.DISCOVERED
-        override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    class FailOnEnablePlugin(
+        override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    ) : PluginLifecycle {
+        override var state: LifecycleState = LifecycleState.DISCOVERED
         override suspend fun onEnable() {
             throw RuntimeException("enable failed")
         }
-        override suspend fun onDisable(timeout: Duration) {}
+        override suspend fun onDisable(timeout: Duration) { state = LifecycleState.STOPPED }
     }
 
     @Test
@@ -92,12 +96,11 @@ class Stability301PluginTest {
         val resourcesRegistered = mutableListOf<CountingCloseable>()
         loader.addInstanceFactory { _, _ ->
             object : PluginLifecycle {
-                override val state = LifecycleState.DISCOVERED
-                override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                override var state: LifecycleState = LifecycleState.DISCOVERED
+                override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
                 override suspend fun onEnable() {
                     val r = CountingCloseable()
                     resourcesRegistered.add(r)
-                    // register on the handle via loader after we get it — simulate via side channel
                     throw RuntimeException("boom")
                 }
                 override suspend fun onDisable(timeout: Duration) {}
@@ -106,8 +109,8 @@ class Stability301PluginTest {
         val desc = PluginDescription(id = "fail", name = "Fail", version = "1.0.0", mainClass = "x.Y")
         // register without main so factory is used — we pass instance directly instead
         val failing = object : PluginLifecycle {
-            override val state = LifecycleState.DISCOVERED
-            override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            override var state: LifecycleState = LifecycleState.DISCOVERED
+            override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
             override suspend fun onEnable() {
                 val h = loader.get("fail")!!
                 val r = CountingCloseable()
