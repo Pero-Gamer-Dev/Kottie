@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, "release/**"]
+    branches: [main, master, test, "release/**"]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, test]
   workflow_dispatch:
   workflow_run:
     workflows: ["Flatten Kottie repository"]
